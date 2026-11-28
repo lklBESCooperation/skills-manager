@@ -119,3 +119,31 @@ export async function copyTextSafe(text: string): Promise<boolean> {
   textarea.remove()
   return copied
 }
+
+export function triggerBlobDownload(
+  filename: string,
+  content: string,
+  mimeType = 'application/json;charset=utf-8'
+): boolean {
+  if (
+    typeof document === 'undefined' ||
+    typeof Blob === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return false
+  }
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  setTimeout(() => {
+    URL.revokeObjectURL(url)
+  }, 1000)
+  return true
+}

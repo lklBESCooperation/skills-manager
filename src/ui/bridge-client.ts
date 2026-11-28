@@ -1,6 +1,8 @@
 import {
   SKILL_BRIDGE_EVENTS,
   SKILL_BRIDGE_METHODS,
+  type AuditFixInput,
+  type AuditFixOutput,
   type AuditRunOutput,
   type PackApplyOutput,
   type PackExportOutput,
@@ -25,6 +27,7 @@ import type {
   SkillPackScope,
   SkillPackV2
 } from '../contracts/skill-pack-contract'
+import { copyTextSafe, triggerBlobDownload } from './dom-helpers'
 import type { OrcaDisposable, OrcaFrameApi } from './orca-frame-types'
 
 export class BridgeUnavailableError extends Error {
@@ -161,6 +164,12 @@ export const bridgeClient = {
     )
   },
 
+  fixAudit(input: AuditFixInput = {}): Promise<AuditFixOutput> {
+    return getOrca().plugin.request<AuditFixOutput>(SKILL_BRIDGE_METHODS.auditFix, input, {
+      timeoutMs: 60_000
+    })
+  },
+
   openWorkbenchPage(): Promise<{ opened?: boolean }> {
     const orca = getOrca()
     if (!orca.navigation || typeof orca.navigation.openPage !== 'function') {
@@ -170,17 +179,23 @@ export const bridgeClient = {
   },
 
   async saveJsonFile(suggestedName: string, content: string): Promise<'saved' | 'copied' | 'cancelled'> {
-    const orca = getOrca()
-    if (orca.files && typeof orca.files.saveAs === 'function') {
-      const res = await orca.files.saveAs({
-        data: content,
-        suggestedName,
-        mimeType: 'application/json'
-      })
-      return res.status
+    const orca = typeof window !== 'undefined' ? window.orca : undefined
+    if (orca?.files && typeof orca.files.saveAs === 'function') {
+      try {
+        const res = await orca.files.saveAs({
+          data: content,
+          suggestedName,
+          mimeType: 'application/json'
+        })
+        return res.status
+      } catch {
+        // Fallback to Blob download below
+      }
     }
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      await navigator.clipboard.writeText(content)
+    if (triggerBlobDownload(suggestedName, content)) {
+      return 'saved'
+    }
+    if (await copyTextSafe(content)) {
       return 'copied'
     }
     throw new Error('No file save or clipboard API available')

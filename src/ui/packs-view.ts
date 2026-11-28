@@ -12,7 +12,7 @@ import type {
   WorkspaceContextSummary
 } from '../contracts/skill-ui-bridge-contract'
 import { bridgeClient, formatBridgeError } from './bridge-client'
-import { el, replaceContent } from './dom-helpers'
+import { copyTextSafe, el, replaceContent } from './dom-helpers'
 
 function slugifyPackId(raw: string): string {
   return raw
@@ -103,6 +103,32 @@ export function createPacksTabController(): PacksTabController {
         void controller.load(scope)
       }
 
+      const topSaveCard = el(
+        'div',
+        { className: 'sm-packs-top-card' },
+        el(
+          'div',
+          { className: 'sm-packs-top-info' },
+          el('strong', undefined, '快速保存当前启用集'),
+          el('span', { className: 'sm-subtitle' }, '将当前已启用的受管技能直接保存为静态 Pack，方便一键切换或导出分享。')
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'sm-btn sm-btn-primary',
+            'data-action': 'save-current-pack',
+            onClick: () => {
+              showSaveCurrent = !showSaveCurrent
+              showNewPack = false
+              showImport = false
+              rerender()
+            }
+          },
+          showSaveCurrent ? '收起保存表单' : '将当前启用集保存为 Pack'
+        )
+      )
+
       const toolbar = el(
         'div',
         { className: 'sm-toolbar' },
@@ -134,20 +160,6 @@ export function createPacksTabController(): PacksTabController {
           'button',
           {
             type: 'button',
-            className: 'sm-btn sm-btn-primary',
-            onClick: () => {
-              showSaveCurrent = !showSaveCurrent
-              showNewPack = false
-              showImport = false
-              rerender()
-            }
-          },
-          '将当前启用集保存为 Pack'
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
             className: 'sm-btn',
             onClick: () => {
               showNewPack = !showNewPack
@@ -172,6 +184,45 @@ export function createPacksTabController(): PacksTabController {
           },
           '导入 Pack JSON'
         ),
+        data && data.entries.length > 0
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'sm-btn',
+                disabled: loading || busyPackId !== null,
+                onClick: () => {
+                  const entries = data?.entries ?? []
+                  void Promise.all(
+                    entries.map((entry) => bridgeClient.exportPack({ scope, id: entry.pack.id }))
+                  )
+                    .then((bundles) => {
+                      const payload =
+                        bundles.length === 1
+                          ? `${JSON.stringify(bundles[0], null, 2)}\n`
+                          : `${JSON.stringify({ format: 'pmstudio-pack-collection-v1', scope, exportedAt: new Date().toISOString(), packs: bundles }, null, 2)}\n`
+                      const fileName =
+                        bundles.length === 1
+                          ? `${entries[0]!.pack.id}.pmstudio-pack.json`
+                          : `${scope}-packs.pmstudio-packs.json`
+                      return bridgeClient.saveJsonFile(fileName, payload)
+                    })
+                    .then((status) => {
+                      if (status === 'saved') {
+                        ctx.onToast(`已导出 ${entries.length} 个 Pack JSON`)
+                      } else if (status === 'copied') {
+                        ctx.onToast(`已复制 ${entries.length} 个 Pack JSON 到剪贴板`)
+                      }
+                    })
+                    .catch((err) => {
+                      errorMsg = formatBridgeError(err)
+                      rerender()
+                    })
+                }
+              },
+              '导出 JSON'
+            )
+          : null,
         el(
           'button',
           {
@@ -184,7 +235,7 @@ export function createPacksTabController(): PacksTabController {
         )
       )
 
-      const nodes: HTMLElement[] = [toolbar]
+      const nodes: HTMLElement[] = [topSaveCard]
 
       if (errorMsg) {
         nodes.push(
@@ -317,6 +368,8 @@ export function createPacksTabController(): PacksTabController {
           )
         )
       }
+
+      nodes.push(toolbar)
 
       if (showNewPack) {
         const managedOnly = ctx.managedSkills
@@ -811,36 +864,61 @@ export function createPacksTabController(): PacksTabController {
                         },
                         '整包 Switch'
                       ),
-                      el(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'sm-btn sm-btn-sm',
-                          disabled: isBusy,
-                          onClick: () => {
-                            void bridgeClient
-                              .exportPack({ scope, id: pack.id })
-                              .then((bundle) =>
-                                bridgeClient.saveJsonFile(
-                                  `${pack.id}.pmstudio-pack.json`,
-                                  `${JSON.stringify(bundle, null, 2)}\n`
+                        el(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'sm-btn sm-btn-sm',
+                            disabled: isBusy,
+                            onClick: () => {
+                              void bridgeClient
+                                .exportPack({ scope, id: pack.id })
+                                .then((bundle) =>
+                                  bridgeClient.saveJsonFile(
+                                    `${pack.id}.pmstudio-pack.json`,
+                                    `${JSON.stringify(bundle, null, 2)}\n`
+                                  )
                                 )
-                              )
-                              .then((status) => {
-                                if (status === 'saved') {
-                                  ctx.onToast(`已导出 Pack「${pack.name}」`)
-                                } else if (status === 'copied') {
-                                  ctx.onToast(`已复制 Pack「${pack.name}」JSON 到剪贴板`)
-                                }
-                              })
-                              .catch((err) => {
-                                errorMsg = formatBridgeError(err)
-                                rerender()
-                              })
-                          }
-                        },
-                        '导出'
-                      ),
+                                .then((status) => {
+                                  if (status === 'saved') {
+                                    ctx.onToast(`已导出 Pack「${pack.name}」JSON`)
+                                  } else if (status === 'copied') {
+                                    ctx.onToast(`已复制 Pack「${pack.name}」JSON 到剪贴板`)
+                                  }
+                                })
+                                .catch((err) => {
+                                  errorMsg = formatBridgeError(err)
+                                  rerender()
+                                })
+                            }
+                          },
+                          '导出 JSON'
+                        ),
+                        el(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'sm-btn sm-btn-sm',
+                            disabled: isBusy,
+                            onClick: () => {
+                              void bridgeClient
+                                .exportPack({ scope, id: pack.id })
+                                .then((bundle) =>
+                                  copyTextSafe(`${JSON.stringify(bundle, null, 2)}\n`)
+                                )
+                                .then((ok) => {
+                                  ctx.onToast(
+                                    ok ? `已复制 Pack「${pack.name}」JSON` : '复制 JSON 失败'
+                                  )
+                                })
+                                .catch((err) => {
+                                  errorMsg = formatBridgeError(err)
+                                  rerender()
+                                })
+                            }
+                          },
+                          '复制 JSON'
+                        ),
                       el(
                         'button',
                         {

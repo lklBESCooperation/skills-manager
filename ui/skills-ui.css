@@ -860,6 +860,143 @@ textarea {
   }
 }
 
+/* Collapsible Groups & Pagination */
+.sm-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sm-group-card {
+  border: 1px solid var(--sm-border);
+  border-radius: var(--sm-radius);
+  background: var(--sm-card);
+  overflow: hidden;
+}
+
+.sm-group-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  background: var(--sm-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.sm-group-header:hover {
+  background: color-mix(in srgb, var(--sm-primary) 8%, var(--sm-muted));
+}
+
+.sm-group-title-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sm-group-chevron {
+  font-size: 11px;
+  color: var(--sm-muted-fg);
+  width: 14px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.sm-group-name {
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sm-group-body {
+  padding: 10px;
+  border-top: 1px solid var(--sm-border);
+}
+
+.sm-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--sm-radius);
+  border: 1px solid var(--sm-border);
+  background: var(--sm-card);
+}
+
+.sm-pagination-info {
+  font-size: 12px;
+  color: var(--sm-muted-fg);
+}
+
+.sm-pagination-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Packs Top Save Card */
+.sm-packs-top-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--sm-radius);
+  border: 1px solid color-mix(in srgb, var(--sm-primary) 35%, var(--sm-border));
+  background: color-mix(in srgb, var(--sm-primary) 6%, var(--sm-card));
+}
+
+.sm-packs-top-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Audit Finding Hints & Commands */
+.sm-audit-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--sm-fg);
+}
+
+.sm-audit-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: calc(var(--sm-radius) - 2px);
+  background: var(--sm-muted);
+  border: 1px solid var(--sm-border);
+}
+
+.sm-audit-cmd {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.sm-audit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+
 [hidden] {
   display: none !important;
 }

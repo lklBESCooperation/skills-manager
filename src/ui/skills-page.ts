@@ -25,7 +25,15 @@ import {
   type WorkbenchFilterCriteria
 } from './filter-model'
 import { createPacksTabController } from './packs-view'
-import { createPluginAuditTabController, createPluginSkillCard } from './plugin-audit-view'
+import { createPluginAuditTabController } from './plugin-audit-view'
+import {
+  DEFAULT_SKILLS_PAGE_SIZE,
+  paginateGroupedSkills,
+  resolveDefaultSelectedAgent,
+  selectEnabledDropdownAgents,
+  type PaginatedSkillGroups,
+  type VisibleSkillGroup
+} from './workbench-view-model'
 
 type TabId = 'installed' | 'packs' | 'plugin-audit'
 type MatrixFilter = 'all' | 'enabled' | 'disabled' | 'unsupported'
@@ -67,12 +75,19 @@ export function mountSkillsWorkbench(): void {
   let filters: WorkbenchFilterCriteria = { ...DEFAULT_WORKBENCH_FILTERS }
   let targetWriteScope: 'user' | 'project' = 'user'
   let targetScopeInitialized = false
-  let selectedAgentId: AgentId = 'claude'
+  let selectedAgentId: AgentId | null = 'pi'
+  let agentSelectionTouched = false
+  let managedPage = 1
+  let managedShowAll = false
+  let adoptPage = 1
+  let adoptShowAll = false
   const selectedRowKeys = new Set<string>()
   const selectedAdoptKeys = new Set<string>()
   const pendingRowKeys = new Set<string>()
   const expandedAgents = new Set<string>()
   const expandedDescriptions = new Set<string>()
+  const collapsedManagedGroups = new Set<string>()
+  const collapsedAdoptGroups = new Set<string>()
   const matrixFilterByRow = new Map<string, MatrixFilter>()
   const agentMatrixCache = new AgentMatrixCache()
   let bulkBusy = false
@@ -724,11 +739,13 @@ export function mountSkillsWorkbench(): void {
       searchInputRef = el('input', {
         type: 'search',
         className: 'sm-input',
-        placeholder: '搜索技能名称、描述、ID、标签或插件…',
+        placeholder: '搜索技能名称、描述、ID 或标签…',
         maxlength: 200,
         value: filters.query,
         onInput: (event) => {
           filters.query = (event.target as HTMLInputElement).value
+          managedPage = 1
+          adoptPage = 1
           renderInstalledSectionsOnly()
         }
       })
@@ -738,6 +755,8 @@ export function mountSkillsWorkbench(): void {
 
     const clearFilters = (): void => {
       filters = { ...DEFAULT_WORKBENCH_FILTERS }
+      managedPage = 1
+      adoptPage = 1
       if (searchInputRef) {
         searchInputRef.value = ''
       }
@@ -760,6 +779,8 @@ export function mountSkillsWorkbench(): void {
                 title: '清除搜索',
                 onClick: () => {
                   filters.query = ''
+                  managedPage = 1
+                  adoptPage = 1
                   if (searchInputRef) {
                     searchInputRef.value = ''
                   }
@@ -777,6 +798,8 @@ export function mountSkillsWorkbench(): void {
           'aria-label': '作用域筛选',
           onChange: (e) => {
             filters.scope = (e.target as HTMLSelectElement).value as ScopeFilter
+            managedPage = 1
+            adoptPage = 1
             renderInstalledTab()
           }
         },
@@ -799,6 +822,8 @@ export function mountSkillsWorkbench(): void {
           'aria-label': '状态筛选',
           onChange: (e) => {
             filters.status = (e.target as HTMLSelectElement).value as StatusFilter
+            managedPage = 1
+            adoptPage = 1
             renderInstalledTab()
           }
         },
@@ -865,11 +890,113 @@ export function mountSkillsWorkbench(): void {
       filteredPlugins,
       () => {
         filters = { ...DEFAULT_WORKBENCH_FILTERS }
+        managedPage = 1
+        adoptPage = 1
         if (searchInputRef) {
           searchInputRef.value = ''
         }
         renderInstalledTab()
       }
+    )
+  }
+
+  const renderGroupHeader = <T>(
+    group: VisibleSkillGroup<T>,
+    collapsedSet: Set<string>
+  ): HTMLButtonElement => {
+    const isCollapsed = collapsedSet.has(group.groupKey)
+    const countLabel =
+      group.items.length === group.totalGroupCount
+        ? `${group.totalGroupCount} 个技能`
+        : `本页 ${group.items.length} / 共 ${group.totalGroupCount} 个技能`
+    return el(
+      'button',
+      {
+        type: 'button',
+        className: 'sm-group-header',
+        'aria-expanded': String(!isCollapsed),
+        title: group.groupKey,
+        onClick: () => {
+          if (isCollapsed) {
+            collapsedSet.delete(group.groupKey)
+          } else {
+            collapsedSet.add(group.groupKey)
+          }
+          renderInstalledSectionsOnly()
+        }
+      },
+      el(
+        'div',
+        { className: 'sm-group-title-left' },
+        el('span', { className: 'sm-group-chevron' }, isCollapsed ? '▶' : '▼'),
+        el(
+          'span',
+          {
+            className: `sm-badge ${group.groupKind === 'repo' ? 'sm-badge-primary' : ''}`
+          },
+          group.groupKind === 'repo' ? '仓库' : '目录'
+        ),
+        el('span', { className: 'sm-group-name' }, group.groupLabel)
+      ),
+      el('span', { className: 'sm-badge' }, countLabel)
+    )
+  }
+
+  const renderPaginationBar = (
+    pagination: PaginatedSkillGroups<unknown>,
+    onPageChange: (nextPage: number) => void,
+    onToggleShowAll: () => void
+  ): HTMLElement | null => {
+    if (pagination.totalItems <= pagination.pageSize) {
+      return null
+    }
+    return el(
+      'div',
+      { className: 'sm-pagination' },
+      el(
+        'span',
+        { className: 'sm-pagination-info' },
+        pagination.showAll
+          ? `已展开全部 ${pagination.totalItems} 条`
+          : `第 ${pagination.currentPage} / ${pagination.totalPages} 页 · 显示 ${pagination.startIndex + 1}-${pagination.endIndex} / 共 ${pagination.totalItems} 条`
+      ),
+      el(
+        'div',
+        { className: 'sm-pagination-actions' },
+        !pagination.showAll
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'sm-btn sm-btn-sm',
+                disabled: pagination.currentPage <= 1,
+                onClick: () => onPageChange(pagination.currentPage - 1)
+              },
+              '上一页'
+            )
+          : null,
+        !pagination.showAll
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'sm-btn sm-btn-sm',
+                disabled: pagination.currentPage >= pagination.totalPages,
+                onClick: () => onPageChange(pagination.currentPage + 1)
+              },
+              '下一页'
+            )
+          : null,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'sm-btn sm-btn-sm',
+            onClick: onToggleShowAll
+          },
+          pagination.showAll ? '恢复分页' : `展开全部 (${pagination.totalItems})`
+        )
+      )
     )
   }
 
@@ -884,8 +1011,18 @@ export function mountSkillsWorkbench(): void {
   ): void => {
     const nodes: HTMLElement[] = []
 
+    const managedPagination = paginateGroupedSkills(filteredManaged, {
+      page: managedPage,
+      pageSize: DEFAULT_SKILLS_PAGE_SIZE,
+      showAll: managedShowAll
+    })
+    managedPage = managedPagination.currentPage
+
     // Managed Skills section
     const managedSection = el('section', { className: 'sm-section' })
+    const allManagedGroupsCollapsed =
+      managedPagination.visibleGroups.length > 0 &&
+      managedPagination.visibleGroups.every((g) => collapsedManagedGroups.has(g.groupKey))
     managedSection.appendChild(
       el(
         'div',
@@ -894,6 +1031,47 @@ export function mountSkillsWorkbench(): void {
           'h2',
           { className: 'sm-section-title' },
           `受管技能 (${filteredManaged.length} / ${snap.managedSkills.length})`
+        ),
+        el(
+          'div',
+          { className: 'sm-header-actions' },
+          managedPagination.visibleGroups.length > 1
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sm-btn sm-btn-sm',
+                  onClick: () => {
+                    if (allManagedGroupsCollapsed) {
+                      for (const g of managedPagination.visibleGroups) {
+                        collapsedManagedGroups.delete(g.groupKey)
+                      }
+                    } else {
+                      for (const g of managedPagination.visibleGroups) {
+                        collapsedManagedGroups.add(g.groupKey)
+                      }
+                    }
+                    renderInstalledSectionsOnly()
+                  }
+                },
+                allManagedGroupsCollapsed ? '展开全部分组' : '收起全部分组'
+              )
+            : null,
+          managedPagination.totalItems > managedPagination.pageSize
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sm-btn sm-btn-sm',
+                  onClick: () => {
+                    managedShowAll = !managedShowAll
+                    managedPage = 1
+                    renderInstalledSectionsOnly()
+                  }
+                },
+                managedShowAll ? '恢复分页' : `展开全部 (${managedPagination.totalItems})`
+              )
+            : null
         )
       )
     )
@@ -903,10 +1081,13 @@ export function mountSkillsWorkbench(): void {
         filteredManaged.length > 0 &&
         filteredManaged.every((item) => selectedRowKeys.has(item.rowKey))
       const selectedItems = snap.managedSkills.filter((item) => selectedRowKeys.has(item.rowKey))
-      const supportedAgents = snap.agentRegistry.filter((a) => a.capability !== 'unsupported')
-      if (!supportedAgents.some((a) => a.id === selectedAgentId) && supportedAgents[0]) {
-        selectedAgentId = supportedAgents[0].id
-      }
+      const dropdownAgents = selectEnabledDropdownAgents(snap.agentRegistry, snap.managedSkills)
+      const activeAgentId = resolveDefaultSelectedAgent(
+        dropdownAgents,
+        selectedAgentId,
+        agentSelectionTouched
+      )
+      selectedAgentId = activeAgentId
 
       managedSection.appendChild(
         el(
@@ -988,31 +1169,38 @@ export function mountSkillsWorkbench(): void {
               {
                 className: 'sm-select',
                 'aria-label': '目标 Agent',
+                disabled: dropdownAgents.length === 0,
                 onChange: (e) => {
-                  selectedAgentId = (e.target as HTMLSelectElement).value as AgentId
+                  const val = (e.target as HTMLSelectElement).value
+                  selectedAgentId = val ? (val as AgentId) : null
+                  agentSelectionTouched = true
                 }
               },
-              ...supportedAgents.map((agent) =>
-                el(
-                  'option',
-                  { value: agent.id, selected: agent.id === selectedAgentId },
-                  agent.displayName
-                )
-              )
+              ...(dropdownAgents.length === 0
+                ? [el('option', { value: '', selected: true }, '暂无已启用 Agent')]
+                : dropdownAgents.map((agent) =>
+                    el(
+                      'option',
+                      { value: agent.id, selected: agent.id === activeAgentId },
+                      agent.displayName
+                    )
+                  ))
             ),
             el(
               'button',
               {
                 type: 'button',
                 className: 'sm-btn sm-btn-sm',
-                disabled: selectedItems.length === 0 || bulkBusy,
-                onClick: () =>
+                disabled: selectedItems.length === 0 || bulkBusy || !activeAgentId,
+                onClick: () => {
+                  if (!activeAgentId) return
                   void runMutation({
                     items: selectedItems,
                     kind: 'enable',
-                    agents: { [selectedAgentId]: true },
-                    successText: `已为 ${selectedItems.length} 个技能启用 ${agentMap.get(selectedAgentId)?.displayName ?? selectedAgentId}`
+                    agents: { [activeAgentId]: true },
+                    successText: `已为 ${selectedItems.length} 个技能启用 ${agentMap.get(activeAgentId)?.displayName ?? activeAgentId}`
                   })
+                }
               },
               '对所选启用该 Agent'
             ),
@@ -1021,14 +1209,16 @@ export function mountSkillsWorkbench(): void {
               {
                 type: 'button',
                 className: 'sm-btn sm-btn-sm',
-                disabled: selectedItems.length === 0 || bulkBusy,
-                onClick: () =>
+                disabled: selectedItems.length === 0 || bulkBusy || !activeAgentId,
+                onClick: () => {
+                  if (!activeAgentId) return
                   void runMutation({
                     items: selectedItems,
                     kind: 'disable',
-                    agents: { [selectedAgentId]: false },
-                    successText: `已为 ${selectedItems.length} 个技能停用 ${agentMap.get(selectedAgentId)?.displayName ?? selectedAgentId}`
+                    agents: { [activeAgentId]: false },
+                    successText: `已为 ${selectedItems.length} 个技能停用 ${agentMap.get(activeAgentId)?.displayName ?? activeAgentId}`
                   })
+                }
               },
               '对所选停用该 Agent'
             )
@@ -1046,7 +1236,7 @@ export function mountSkillsWorkbench(): void {
           el(
             'span',
             undefined,
-            '本地 Vault 与共享技能目录中尚未发现可管理的技能；若下方 Plugin Skills 存在内置技能，可只读查看。'
+            '本地 Vault 与共享技能目录中尚未发现可管理的技能；Plugin 附带只读技能请在「Plugin 与审计」页签查看。'
           ),
           el(
             'button',
@@ -1065,9 +1255,20 @@ export function mountSkillsWorkbench(): void {
             'strong',
             undefined,
             onlyPluginsMatched
-              ? '受管技能无匹配，请查看下方 Plugin 只读区匹配项'
+              ? '受管技能无匹配，但在「Plugin 与审计」页签中有匹配项'
               : `未找到符合“${filters.query.trim() || '当前筛选条件'}”的技能`
           ),
+          onlyPluginsMatched
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sm-btn sm-btn-primary',
+                  onClick: () => switchTab('plugin-audit')
+                },
+                '前往「Plugin 与审计」查看'
+              )
+            : null,
           el(
             'button',
             { type: 'button', className: 'sm-btn', onClick: clearFilters },
@@ -1079,10 +1280,39 @@ export function mountSkillsWorkbench(): void {
       managedSection.appendChild(
         el(
           'div',
-          { className: 'sm-list' },
-          ...filteredManaged.map((item) => renderManagedSkillCard(item, agentMap))
+          { className: 'sm-group-list' },
+          ...managedPagination.visibleGroups.map((group) => {
+            const isCollapsed = collapsedManagedGroups.has(group.groupKey)
+            return el(
+              'div',
+              { className: 'sm-group-card', 'data-group-key': group.groupKey },
+              renderGroupHeader(group, collapsedManagedGroups),
+              !isCollapsed
+                ? el(
+                    'div',
+                    { className: 'sm-group-body sm-list' },
+                    ...group.items.map((item) => renderManagedSkillCard(item, agentMap))
+                  )
+                : null
+            )
+          })
         )
       )
+      const managedPager = renderPaginationBar(
+        managedPagination,
+        (nextPage) => {
+          managedPage = nextPage
+          renderInstalledSectionsOnly()
+        },
+        () => {
+          managedShowAll = !managedShowAll
+          managedPage = 1
+          renderInstalledSectionsOnly()
+        }
+      )
+      if (managedPager) {
+        managedSection.appendChild(managedPager)
+      }
     }
     nodes.push(managedSection)
 
@@ -1090,6 +1320,13 @@ export function mountSkillsWorkbench(): void {
     if (filteredAdoptable.length > 0) {
       const adoptableOnly = filteredAdoptable.filter((i) => i.disposition === 'adoptable')
       const selectedAdoptItems = adoptableOnly.filter((i) => selectedAdoptKeys.has(i.rowKey))
+      const adoptPagination = paginateGroupedSkills(filteredAdoptable, {
+        page: adoptPage,
+        pageSize: DEFAULT_SKILLS_PAGE_SIZE,
+        showAll: adoptShowAll
+      })
+      adoptPage = adoptPagination.currentPage
+
       const adoptSection = el('section', { className: 'sm-section' })
       adoptSection.appendChild(
         el(
@@ -1103,6 +1340,21 @@ export function mountSkillsWorkbench(): void {
           el(
             'div',
             { className: 'sm-header-actions' },
+            adoptPagination.totalItems > adoptPagination.pageSize
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'sm-btn sm-btn-sm',
+                    onClick: () => {
+                      adoptShowAll = !adoptShowAll
+                      adoptPage = 1
+                      renderInstalledSectionsOnly()
+                    }
+                  },
+                  adoptShowAll ? '恢复分页' : `展开全部 (${adoptPagination.totalItems})`
+                )
+              : null,
             adoptableOnly.length > 0
               ? el(
                   'button',
@@ -1126,134 +1378,108 @@ export function mountSkillsWorkbench(): void {
       adoptSection.appendChild(
         el(
           'div',
-          { className: 'sm-list' },
-          ...filteredAdoptable.map((item) => {
-            const isConflict = item.disposition === 'conflict'
+          { className: 'sm-group-list' },
+          ...adoptPagination.visibleGroups.map((group) => {
+            const isCollapsed = collapsedAdoptGroups.has(group.groupKey)
             return el(
-              'article',
-              { className: 'sm-skill-card' },
-              el(
-                'div',
-                { className: 'sm-skill-top' },
-                el(
-                  'div',
-                  { className: 'sm-skill-left' },
-                  !isConflict
-                    ? el('input', {
-                        type: 'checkbox',
-                        checked: selectedAdoptKeys.has(item.rowKey),
-                        onChange: (e) => {
-                          if ((e.target as HTMLInputElement).checked) {
-                            selectedAdoptKeys.add(item.rowKey)
-                          } else {
-                            selectedAdoptKeys.delete(item.rowKey)
-                          }
-                          renderInstalledSectionsOnly()
-                        }
-                      })
-                    : null,
-                  el(
+              'div',
+              { className: 'sm-group-card', 'data-group-key': group.groupKey },
+              renderGroupHeader(group, collapsedAdoptGroups),
+              !isCollapsed
+                ? el(
                     'div',
-                    { className: 'sm-skill-main' },
-                    el(
-                      'div',
-                      { className: 'sm-skill-name-line' },
-                      el('span', { className: 'sm-skill-name' }, item.name),
-                      el('span', { className: 'sm-skill-id' }, item.id),
-                      el(
-                        'span',
-                        { className: `sm-badge ${isConflict ? 'sm-badge-danger' : 'sm-badge-primary'}` },
-                        isConflict ? `内容冲突 (${item.conflictCount} 份)` : '待纳管'
-                      ),
-                      el('span', { className: 'sm-badge' }, item.scope === 'workspace' ? 'Workspace' : 'User')
-                    ),
-                    el(
-                      'p',
-                      { className: 'sm-skill-desc' },
-                      item.description || `来源路径：${item.originPath}`
-                    )
+                    { className: 'sm-group-body sm-list' },
+                    ...group.items.map((item) => {
+                      const isConflict = item.disposition === 'conflict'
+                      return el(
+                        'article',
+                        { className: 'sm-skill-card' },
+                        el(
+                          'div',
+                          { className: 'sm-skill-top' },
+                          el(
+                            'div',
+                            { className: 'sm-skill-left' },
+                            !isConflict
+                              ? el('input', {
+                                  type: 'checkbox',
+                                  checked: selectedAdoptKeys.has(item.rowKey),
+                                  onChange: (e) => {
+                                    if ((e.target as HTMLInputElement).checked) {
+                                      selectedAdoptKeys.add(item.rowKey)
+                                    } else {
+                                      selectedAdoptKeys.delete(item.rowKey)
+                                    }
+                                    renderInstalledSectionsOnly()
+                                  }
+                                })
+                              : null,
+                            el(
+                              'div',
+                              { className: 'sm-skill-main' },
+                              el(
+                                'div',
+                                { className: 'sm-skill-name-line' },
+                                el('span', { className: 'sm-skill-name' }, item.name),
+                                el('span', { className: 'sm-skill-id' }, item.id),
+                                el(
+                                  'span',
+                                  {
+                                    className: `sm-badge ${isConflict ? 'sm-badge-danger' : 'sm-badge-primary'}`
+                                  },
+                                  isConflict ? `内容冲突 (${item.conflictCount} 份)` : '待纳管'
+                                ),
+                                el(
+                                  'span',
+                                  { className: 'sm-badge' },
+                                  item.scope === 'workspace' ? 'Workspace' : 'User'
+                                )
+                              ),
+                              el(
+                                'p',
+                                { className: 'sm-skill-desc' },
+                                item.description || `来源路径：${item.originPath}`
+                              )
+                            )
+                          ),
+                          !isConflict
+                            ? el(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'sm-btn sm-btn-sm',
+                                  disabled: adoptBusy,
+                                  onClick: () => void runBatchAdopt([item])
+                                },
+                                '纳管'
+                              )
+                            : null
+                        )
+                      )
+                    })
                   )
-                ),
-                !isConflict
-                  ? el(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'sm-btn sm-btn-sm',
-                        disabled: adoptBusy,
-                        onClick: () => void runBatchAdopt([item])
-                      },
-                      '纳管'
-                    )
-                  : null
-              )
+                : null
             )
           })
         )
       )
+      const adoptPager = renderPaginationBar(
+        adoptPagination,
+        (nextPage) => {
+          adoptPage = nextPage
+          renderInstalledSectionsOnly()
+        },
+        () => {
+          adoptShowAll = !adoptShowAll
+          adoptPage = 1
+          renderInstalledSectionsOnly()
+        }
+      )
+      if (adoptPager) {
+        adoptSection.appendChild(adoptPager)
+      }
       nodes.push(adoptSection)
     }
-
-    // Plugin Skills Read-Only Section (PRD Section E — zero write controls)
-    const pluginSection = el('section', { className: 'sm-section', 'data-section': 'plugin-readonly' })
-    pluginSection.appendChild(
-      el(
-        'div',
-        { className: 'sm-section-header' },
-        el(
-          'h2',
-          { className: 'sm-section-title' },
-          `Plugin Skills 只读 (${filteredPlugins.length} / ${snap.pluginSkills.length})`
-        )
-      )
-    )
-    pluginSection.appendChild(
-      el(
-        'div',
-        { className: 'sm-banner sm-banner-readonly' },
-        el(
-          'span',
-          undefined,
-          'Plugin Skills 只读区：以下技能由宿主或 Agent 插件自带并托管。为避免破坏插件完整性与更新校验，此处不支持启用/停用开关、编辑、删除或纳管。'
-        )
-      )
-    )
-
-    if (snap.pluginScanError) {
-      pluginSection.appendChild(
-        el(
-          'div',
-          { className: 'sm-banner sm-banner-error' },
-          el('span', undefined, `Plugin 只读技能扫描失败：${snap.pluginScanError}`),
-          el(
-            'button',
-            { type: 'button', className: 'sm-btn sm-btn-sm', onClick: () => void rescanPlugins() },
-            '重试加载插件技能'
-          )
-        )
-      )
-    } else if (snap.pluginSkills.length === 0) {
-      pluginSection.appendChild(
-        el('div', { className: 'sm-empty' }, el('span', undefined, '未检测到宿主或 Agent 插件内置技能'))
-      )
-    } else if (filteredPlugins.length === 0) {
-      pluginSection.appendChild(
-        el(
-          'div',
-          { className: 'sm-empty' },
-          el('span', undefined, `Plugin 只读区无符合“${filters.query.trim()}”的匹配项`)
-        )
-      )
-    } else {
-      pluginSection.appendChild(
-        el(
-          'div',
-          { className: 'sm-list' },
-          ...filteredPlugins.map((skill) => createPluginSkillCard(skill, agentMap, showToast))
-        )
-      )
-    }
-    nodes.push(pluginSection)
 
     replaceContent(container, ...nodes)
   }
@@ -1287,6 +1513,16 @@ export function mountSkillsWorkbench(): void {
         pluginScanError: snapshot?.pluginScanError ?? null,
         agentMap: getAgentMap(),
         onRescanPlugins: rescanPlugins,
+        onAfterMutate: () => loadSnapshot(true),
+        onNavigateToSkill: (skillId) => {
+          filters = { ...DEFAULT_WORKBENCH_FILTERS, query: skillId }
+          managedPage = 1
+          adoptPage = 1
+          if (searchInputRef) {
+            searchInputRef.value = skillId
+          }
+          switchTab('installed')
+        },
         onToast: showToast
       })
     }
