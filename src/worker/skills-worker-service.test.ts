@@ -678,15 +678,17 @@ describe('SkillsWorkerService', () => {
     expect(plain?.groupLabel).toBe(expectedVaultParent)
     expect(plain?.groupKey).toBe(`dir:${expectedVaultParent}`)
 
+    // External git repo without remote origin falls back to parent-dir (not local repo path)
     const team = snap.managedSkills.find((s) => s.id === 'team-skill')
-    expect(team?.groupKind).toBe('repo')
-    expect(team?.groupLabel).toBe('team-skills')
-    expect(team?.groupKey).toBe(`repo:${await realpath(extRepoDir)}`)
+    expect(team?.groupKind).toBe('parent-dir')
+    const expectedTeamParent = await realpath(join(extRepoDir, 'skills'))
+    expect(team?.groupLabel).toBe(expectedTeamParent)
+    expect(team?.groupKey).toBe(`dir:${expectedTeamParent}`)
 
     const proj = snap.managedSkills.find((s) => s.id === 'proj-skill')
     expect(proj?.groupKind).toBe('repo')
-    expect(proj?.groupLabel).toBe('team-project')
-    expect(proj?.groupKey).toBe(`repo:${await realpath(wsDir)}`)
+    expect(proj?.groupLabel).toBe('org/team-project')
+    expect(proj?.groupKey).toBe('repo:github:org/team-project')
 
     const loose = snap.adoptableSkills.find((s) => s.id === 'loose-adopt')
     expect(loose?.groupKind).toBe('parent-dir')
@@ -746,5 +748,63 @@ describe('SkillsWorkerService', () => {
       expect(panel.hostPlatform).toBe(platform)
       expect(audit.hostPlatform).toBe(platform)
     }
+  })
+
+  it('groups skills by GitHub repository from .skill-lock.json and SKILL.md frontmatter', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'orca-worker-gh-group-'))
+    roots.push(home)
+
+    await mkdir(join(home, '.pmstudio', 'skills'), { recursive: true })
+    await mkdir(join(home, '.agents', 'skills'), { recursive: true })
+    await mkdir(join(home, '.claude', 'skills'), { recursive: true })
+
+    await createTestSkill(join(home, '.pmstudio', 'skills'), 'lock-skill', 'Lock Skill', 'From lockfile')
+    await writeFile(
+      join(home, '.agents', '.skill-lock.json'),
+      JSON.stringify({
+        version: 1,
+        skills: {
+          'lock-skill': {
+            source: 'vercel-labs/agent-skills',
+            sourceType: 'github',
+            sourceUrl: 'https://github.com/vercel-labs/agent-skills.git'
+          }
+        }
+      })
+    )
+
+    const fmDir = join(home, '.claude', 'skills', 'fm-skill')
+    await mkdir(fmDir, { recursive: true })
+    await writeFile(
+      join(fmDir, 'SKILL.md'),
+      [
+        '---',
+        'name: FM Skill',
+        'description: Frontmatter GitHub repo',
+        'repository: https://github.com/anthropics/skills',
+        '---',
+        '# FM Skill'
+      ].join('\n')
+    )
+
+    const service = new SkillsWorkerService({
+      homeDirectory: home,
+      etcCodexSkillsRoot: join(home, 'none-etc-codex'),
+      hostBridge: {
+        readWorkspaceContext: async () => null,
+        listWorkspaces: async () => ({ workspaces: [] })
+      }
+    })
+
+    const snap = await service.getWorkbenchSnapshot()
+    const lockSkill = snap.managedSkills.find((s) => s.id === 'lock-skill')
+    expect(lockSkill?.groupKind).toBe('repo')
+    expect(lockSkill?.groupKey).toBe('repo:github:vercel-labs/agent-skills')
+    expect(lockSkill?.groupLabel).toBe('vercel-labs/agent-skills')
+
+    const fmSkill = snap.adoptableSkills.find((s) => s.id === 'fm-skill')
+    expect(fmSkill?.groupKind).toBe('repo')
+    expect(fmSkill?.groupKey).toBe('repo:github:anthropics/skills')
+    expect(fmSkill?.groupLabel).toBe('anthropics/skills')
   })
 })
