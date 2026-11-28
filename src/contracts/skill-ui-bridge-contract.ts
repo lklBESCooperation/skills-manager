@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { HostPlatform } from './audit-command-builder'
 import type { PluginSkillRecord } from './plugin-skill-contract'
 import type { SkillAuditReport } from './skill-audit-contract'
 import type {
@@ -113,6 +114,7 @@ export type AdoptableSkillViewItem = {
 }
 
 export type WorkbenchSnapshotOutput = {
+  hostPlatform: HostPlatform
   activeWorkspace: WorkspaceContextSummary
   agentRegistry: AgentRegistrySummaryItem[]
   managedSkills: ManagedSkillViewItem[]
@@ -125,6 +127,7 @@ export type WorkbenchSnapshotOutput = {
 export type QuickPanelSkillItem = Omit<ManagedSkillViewItem, 'agents' | 'agentDetails'>
 
 export type QuickPanelSnapshotOutput = {
+  hostPlatform: HostPlatform
   activeWorkspace: WorkspaceContextSummary
   managedSkills: QuickPanelSkillItem[]
   pluginSkillCount: number

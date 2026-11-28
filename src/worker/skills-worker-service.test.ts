@@ -667,6 +667,10 @@ describe('SkillsWorkerService', () => {
     })
 
     const snap = await service.getWorkbenchSnapshot()
+    expect(snap.hostPlatform).toBe(process.platform)
+
+    const panelSnap = await service.getQuickPanelSnapshot()
+    expect(panelSnap.hostPlatform).toBe(process.platform)
 
     const plain = snap.managedSkills.find((s) => s.id === 'plain-skill')
     expect(plain?.groupKind).toBe('parent-dir')
@@ -703,6 +707,7 @@ describe('SkillsWorkerService', () => {
 
     // Audit & safe auto-fix
     const auditBefore = await service.runAudit('user')
+    expect(auditBefore.hostPlatform).toBe(process.platform)
     const orphanFinding = auditBefore.findings.find((f) => f.kind === 'orphan-symlink')
     expect(orphanFinding?.suggestedCommand).toContain('broken-link')
     expect(orphanFinding?.actionHint).toBeTruthy()
@@ -714,5 +719,32 @@ describe('SkillsWorkerService', () => {
     await expect(lstat(join(home, '.claude', 'skills', 'broken-link'))).rejects.toMatchObject({
       code: 'ENOENT'
     })
+  })
+
+  it('exposes configured hostPlatform in snapshots and audit reports across platforms', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'orca-worker-platform-'))
+    roots.push(home)
+    await mkdir(join(home, '.pmstudio', 'skills'), { recursive: true })
+
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      const service = new SkillsWorkerService({
+        homeDirectory: home,
+        etcCodexSkillsRoot: join(home, 'none-etc-codex'),
+        hostPlatform: platform,
+        hostBridge: {
+          readWorkspaceContext: async () => null,
+          listWorkspaces: async () => ({ workspaces: [] })
+        }
+      })
+
+      const [workbench, panel, audit] = await Promise.all([
+        service.getWorkbenchSnapshot(),
+        service.getQuickPanelSnapshot(),
+        service.runAudit('user')
+      ])
+      expect(workbench.hostPlatform).toBe(platform)
+      expect(panel.hostPlatform).toBe(platform)
+      expect(audit.hostPlatform).toBe(platform)
+    }
   })
 })
