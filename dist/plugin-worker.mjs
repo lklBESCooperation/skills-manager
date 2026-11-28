@@ -24141,9 +24141,114 @@ function parseGitRemoteName(remoteUrl) {
   }
   return trimmed;
 }
-function createSkillGroupResolver() {
+var GITHUB_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
+function parseGitHubRepoSlug(raw, allowBareOwnerRepo = false) {
+  const trimmed = raw.trim().replace(/^git\+/, "");
+  if (!trimmed) {
+    return null;
+  }
+  const ghMatch = /(?:^|\/\/|@)github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#].*)?$/i.exec(
+    trimmed
+  );
+  if (ghMatch?.[1] && ghMatch[2]) {
+    const owner = ghMatch[1];
+    const repo = ghMatch[2].replace(/\.git$/i, "");
+    if (owner !== "." && owner !== ".." && repo && repo !== "." && repo !== "..") {
+      return `${owner}/${repo}`;
+    }
+  }
+  if (allowBareOwnerRepo) {
+    const cleaned = trimmed.replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
+    const parts = cleaned.split("/");
+    if (parts.length === 2 && GITHUB_SEGMENT_RE.test(parts[0]) && GITHUB_SEGMENT_RE.test(parts[1]) && parts[0] !== "." && parts[0] !== ".." && parts[1] !== "." && parts[1] !== "..") {
+      return `${parts[0]}/${parts[1]}`;
+    }
+  }
+  return null;
+}
+function extractGitHubSlugFromSkillMd(content) {
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  if (!fmMatch?.[1]) {
+    return null;
+  }
+  for (const rawLine of fmMatch[1].split(/\r?\n/)) {
+    const match = /^\s*(?:repository|source|homepage|url|github)\s*:\s*['"]?([^'"#\r\n]+)['"]?/i.exec(
+      rawLine
+    );
+    if (!match?.[1]) {
+      continue;
+    }
+    const val = match[1].trim();
+    const isRepoKey = /^\s*(?:repository|source|github)\s*:/i.test(rawLine);
+    const slug = parseGitHubRepoSlug(val, isRepoKey);
+    if (slug) {
+      return slug;
+    }
+  }
+  return null;
+}
+async function readSkillLockRepoMap(lockPaths) {
+  const map2 = /* @__PURE__ */ new Map();
+  for (const lockPath of lockPaths) {
+    const raw = await readFile7(lockPath, "utf8").catch(() => null);
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      const skills = parsed?.skills;
+      if (!skills || typeof skills !== "object") {
+        continue;
+      }
+      for (const [skillId, entry] of Object.entries(skills)) {
+        if (!entry || typeof entry !== "object" || map2.has(skillId)) {
+          continue;
+        }
+        const candidates = [entry.sourceUrl, entry.source].filter(
+          (v) => typeof v === "string" && v.trim().length > 0
+        );
+        const allowBare = entry.sourceType === "github";
+        for (const candidate of candidates) {
+          const slug = parseGitHubRepoSlug(candidate, allowBare);
+          if (slug) {
+            map2.set(skillId, slug);
+            break;
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  return map2;
+}
+function repoGroupFromRemoteUrl(remoteUrl) {
+  const githubSlug = parseGitHubRepoSlug(remoteUrl, false);
+  if (githubSlug) {
+    return {
+      groupKind: "repo",
+      groupKey: `repo:github:${githubSlug.toLowerCase()}`,
+      groupLabel: githubSlug
+    };
+  }
+  const remoteName = parseGitRemoteName(remoteUrl);
+  if (remoteName) {
+    const normalizedUrl = remoteUrl.trim().replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase();
+    return {
+      groupKind: "repo",
+      groupKey: `repo:remote:${normalizedUrl}`,
+      groupLabel: remoteName
+    };
+  }
+  return null;
+}
+function createSkillGroupResolver(options) {
   const gitRepoCache = /* @__PURE__ */ new Map();
-  const readRepoLabel = async (repoRoot) => {
+  const lockPaths = [
+    ...options.workspaceDirectory ? [join18(options.workspaceDirectory, ".agents", ".skill-lock.json")] : [],
+    join18(options.homeDirectory, ".agents", ".skill-lock.json")
+  ];
+  const lockMapPromise = readSkillLockRepoMap(lockPaths);
+  const readRepoGroup = async (repoRoot) => {
     const gitMarker = join18(repoRoot, ".git");
     const markerStat = await lstat7(gitMarker).catch(() => null);
     let configPath = null;
@@ -24163,15 +24268,14 @@ function createSkillGroupResolver() {
       const configText = await readFile7(configPath, "utf8").catch(() => null);
       if (configText) {
         const originUrl = extractOriginUrlFromGitConfig(configText);
-        const remoteName = originUrl ? parseGitRemoteName(originUrl) : null;
-        if (remoteName) {
-          return remoteName;
+        if (originUrl) {
+          return repoGroupFromRemoteUrl(originUrl);
         }
       }
     }
-    return basename5(repoRoot) || repoRoot;
+    return null;
   };
-  const findGitRepo = (dir) => {
+  const findGitRepoGroup = (dir) => {
     const cached2 = gitRepoCache.get(dir);
     if (cached2) {
       return cached2;
@@ -24180,26 +24284,56 @@ function createSkillGroupResolver() {
       const hasGit = await lstat7(join18(dir, ".git")).then(() => true).catch(() => false);
       if (hasGit) {
         const realRepoRoot = await realpath8(dir).catch(() => resolve10(dir));
-        const label = await readRepoLabel(realRepoRoot);
-        return { root: realRepoRoot, label };
+        return readRepoGroup(realRepoRoot);
       }
       const parent = dirname10(dir);
       if (parent === dir) {
         return null;
       }
-      return findGitRepo(parent);
+      return findGitRepoGroup(parent);
     })();
     gitRepoCache.set(dir, promise2);
     return promise2;
   };
-  const resolveFromDir = async (resolvedDir) => {
-    const repo = await findGitRepo(resolvedDir);
-    if (repo) {
+  const findFrontmatterRepoGroup = async (candidateDirs) => {
+    for (const dir of candidateDirs) {
+      const filePath = join18(dir, "SKILL.md");
+      const info = await stat8(filePath).catch(() => null);
+      if (!info || !info.isFile() || info.size > MAX_SKILL_MD_BYTES) {
+        continue;
+      }
+      const content = await readFile7(filePath, "utf8").catch(() => null);
+      if (!content) {
+        continue;
+      }
+      const slug = extractGitHubSlugFromSkillMd(content);
+      if (slug) {
+        return {
+          groupKind: "repo",
+          groupKey: `repo:github:${slug.toLowerCase()}`,
+          groupLabel: slug
+        };
+      }
+    }
+    return null;
+  };
+  const resolveFromDir = async (skillId, resolvedDir, extraDirs = []) => {
+    const lockMap = await lockMapPromise;
+    const lockSlug = lockMap.get(skillId);
+    if (lockSlug) {
       return {
         groupKind: "repo",
-        groupKey: `repo:${repo.root}`,
-        groupLabel: repo.label
+        groupKey: `repo:github:${lockSlug.toLowerCase()}`,
+        groupLabel: lockSlug
       };
+    }
+    const fmGroup = await findFrontmatterRepoGroup([resolvedDir, ...extraDirs]);
+    if (fmGroup) {
+      return fmGroup;
+    }
+    const repoGroup = await findGitRepoGroup(resolvedDir);
+    if (repoGroup) {
+      return repoGroup;
     }
     const parentDir = dirname10(resolvedDir);
     return {
@@ -24211,12 +24345,13 @@ function createSkillGroupResolver() {
   return {
     async resolveForManaged(params) {
       const vaultDir = join18(params.vaultRoot, params.id);
+      const canonicalDir = join18(params.canonicalRoot, params.id);
       const realVaultRoot = await realpath8(params.vaultRoot).catch(() => resolve10(params.vaultRoot));
       const vaultStat = await lstat7(vaultDir).catch(() => null);
       if (vaultStat?.isSymbolicLink()) {
         const realVaultTarget = await realpath8(vaultDir).catch(() => null);
         if (realVaultTarget && !isPathInsideRoot(realVaultTarget, realVaultRoot)) {
-          return resolveFromDir(realVaultTarget);
+          return resolveFromDir(params.id, realVaultTarget, [vaultDir, canonicalDir]);
         }
       }
       const originPath = params.originPath;
@@ -24225,31 +24360,33 @@ function createSkillGroupResolver() {
         if (originStat?.isSymbolicLink()) {
           const realOrigin = await realpath8(originPath).catch(() => null);
           if (realOrigin && !isPathInsideRoot(realOrigin, realVaultRoot)) {
-            return resolveFromDir(realOrigin);
+            return resolveFromDir(params.id, realOrigin, [vaultDir, canonicalDir]);
           }
         }
         const realOriginParent = await realpath8(dirname10(originPath)).catch(
           () => resolve10(dirname10(originPath))
         );
-        return resolveFromDir(join18(realOriginParent, basename5(originPath)));
+        return resolveFromDir(params.id, join18(realOriginParent, basename5(originPath)), [
+          vaultDir,
+          canonicalDir
+        ]);
       }
       if (vaultStat) {
         const realVaultDir = await realpath8(vaultDir).catch(() => resolve10(vaultDir));
-        return resolveFromDir(realVaultDir);
+        return resolveFromDir(params.id, realVaultDir, [canonicalDir]);
       }
-      const canonicalDir = join18(params.canonicalRoot, params.id);
       const realCanonical = await realpath8(canonicalDir).catch(async () => {
         const parent = await realpath8(dirname10(canonicalDir)).catch(() => resolve10(dirname10(canonicalDir)));
         return join18(parent, basename5(canonicalDir));
       });
-      return resolveFromDir(realCanonical);
+      return resolveFromDir(params.id, realCanonical);
     },
-    async resolveForAdoptable(originPath) {
+    async resolveForAdoptable(id, originPath) {
       const realOrigin = await realpath8(originPath).catch(async () => {
         const parent = await realpath8(dirname10(originPath)).catch(() => resolve10(dirname10(originPath)));
         return join18(parent, basename5(originPath));
       });
-      return resolveFromDir(realOrigin);
+      return resolveFromDir(id, realOrigin, [originPath]);
     }
   };
 }
@@ -24490,7 +24627,10 @@ var SkillsWorkerService = class {
     const supportedDescriptors = AGENT_SKILL_DESCRIPTORS.filter(
       (descriptor) => descriptor.capability !== "unsupported"
     );
-    const groupResolver = createSkillGroupResolver();
+    const groupResolver = createSkillGroupResolver({
+      homeDirectory: home,
+      workspaceDirectory: ws
+    });
     const explicitlyEnabledAgents = /* @__PURE__ */ new Set();
     for (const overrides of [userState.userAgentOverrides, userState.projectAgentOverrides]) {
       for (const agentMap of Object.values(overrides ?? {})) {
@@ -24628,7 +24768,7 @@ var SkillsWorkerService = class {
           }
           const [summary, groupMeta] = await Promise.all([
             readSkillMdSummary([item.originPath]),
-            groupResolver.resolveForAdoptable(item.originPath)
+            groupResolver.resolveForAdoptable(item.id, item.originPath)
           ]);
           adoptableSkills.push({
             rowKey: `${scope}:${item.id}`,
