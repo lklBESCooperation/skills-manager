@@ -21425,6 +21425,324 @@ function createPacksTabController() {
   return controller;
 }
 
+// src/contracts/audit-command-builder.ts
+var WIN_DRIVE_PATH_RE = /^([A-Za-z]):(?:[\\/](.*))?$/;
+var WSL_UNC_PATH_RE = /^\\\\(?:wsl\$|wsl\.localhost)\\[^\\]+(?:\\(.*))?$/i;
+function isWindowsHostPlatform(hostPlatform) {
+  return hostPlatform === "win32";
+}
+function resolveDefaultAuditTerminal(hostPlatform) {
+  return isWindowsHostPlatform(hostPlatform) ? "powershell" : "posix";
+}
+function convertAuditPathForTerminal(rawPath, terminal) {
+  if (!rawPath) {
+    return rawPath;
+  }
+  if (terminal === "wsl" || terminal === "gitbash") {
+    const driveMatch = WIN_DRIVE_PATH_RE.exec(rawPath);
+    if (driveMatch) {
+      const drive = driveMatch[1].toLowerCase();
+      const rest = (driveMatch[2] ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+      const prefix = terminal === "wsl" ? `/mnt/${drive}` : `/${drive}`;
+      return rest ? `${prefix}/${rest}` : prefix;
+    }
+    if (terminal === "wsl") {
+      const wslMatch = WSL_UNC_PATH_RE.exec(rawPath);
+      if (wslMatch) {
+        const rest = (wslMatch[1] ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+        return rest ? `/${rest}` : "/";
+      }
+    }
+    if (!rawPath.startsWith("/")) {
+      return rawPath.replace(/\\/g, "/");
+    }
+    return rawPath;
+  }
+  if (terminal === "powershell" || terminal === "cmd") {
+    if (WIN_DRIVE_PATH_RE.test(rawPath) || rawPath.startsWith("\\\\")) {
+      return rawPath.replace(/\//g, "\\");
+    }
+    if (terminal === "cmd" && !rawPath.includes("://")) {
+      return rawPath.replace(/\//g, "\\");
+    }
+    return rawPath;
+  }
+  return rawPath;
+}
+function quoteAuditShellArg(value, terminal) {
+  const safeLine = value.replace(/[\r\n]/g, " ");
+  if (terminal === "powershell") {
+    return `'${safeLine.replace(/'/g, "''")}'`;
+  }
+  if (terminal === "cmd") {
+    return `"${safeLine.replace(/"/g, '\\"')}"`;
+  }
+  return `'${safeLine.replace(/'/g, `'\\''`)}'`;
+}
+function getParentDirectory(rawPath) {
+  const trimmed = rawPath.replace(/[\\/]+$/, "");
+  const lastSlash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (lastSlash < 0) {
+    return ".";
+  }
+  if (lastSlash === 0) {
+    return trimmed[0] === "\\" ? "\\" : "/";
+  }
+  if (lastSlash === 2 && /^[A-Za-z]:[\\/]/.test(trimmed)) {
+    return trimmed.slice(0, 3);
+  }
+  return trimmed.slice(0, lastSlash);
+}
+function resolveFindingPaths(finding) {
+  if (finding.paths && finding.paths.length > 0) {
+    return finding.paths.filter((item) => item.trim().length > 0);
+  }
+  return finding.path && finding.path.trim().length > 0 ? [finding.path] : [];
+}
+function formatArg(rawPath, terminal) {
+  return quoteAuditShellArg(convertAuditPathForTerminal(rawPath, terminal), terminal);
+}
+function buildRemoveCommand(targetPath, recursive2, terminal) {
+  const arg = formatArg(targetPath, terminal);
+  if (terminal === "powershell") {
+    return recursive2 ? `Remove-Item -LiteralPath ${arg} -Recurse -Force -ErrorAction SilentlyContinue` : `Remove-Item -LiteralPath ${arg} -Force -ErrorAction SilentlyContinue`;
+  }
+  if (terminal === "cmd") {
+    return recursive2 ? `rmdir /s /q ${arg}` : `del /f /q ${arg} 2>nul || rmdir /q ${arg}`;
+  }
+  return recursive2 ? `rm -rf ${arg}` : `rm -f ${arg}`;
+}
+function buildMigrateCommand(sourcePath, destinationPath, terminal) {
+  const destParent = getParentDirectory(destinationPath);
+  const parentArg = formatArg(destParent, terminal);
+  const srcArg = formatArg(sourcePath, terminal);
+  const destArg = formatArg(destinationPath, terminal);
+  if (terminal === "powershell") {
+    return `New-Item -ItemType Directory -Force -Path ${parentArg} | Out-Null; Move-Item -LiteralPath ${srcArg} -Destination ${destArg}`;
+  }
+  if (terminal === "cmd") {
+    return `(if not exist ${parentArg} mkdir ${parentArg}) && move ${srcArg} ${destArg}`;
+  }
+  return `mkdir -p ${parentArg} && mv ${srcArg} ${destArg}`;
+}
+function buildInspectCommand(paths, terminal) {
+  const args = paths.map((item) => formatArg(item, terminal));
+  if (terminal === "powershell") {
+    return `Get-Item -LiteralPath ${args.join(", ")}`;
+  }
+  if (terminal === "cmd") {
+    return `dir ${args.join(" ")}`;
+  }
+  return `ls -ld ${args.join(" ")}`;
+}
+function buildDiffCommand(leftPath, rightPath, terminal) {
+  const leftArg = formatArg(leftPath, terminal);
+  const rightArg = formatArg(rightPath, terminal);
+  if (terminal === "powershell") {
+    return `Compare-Object (Get-ChildItem -Recurse -File -LiteralPath ${leftArg}) (Get-ChildItem -Recurse -File -LiteralPath ${rightArg}) -Property Name, Length`;
+  }
+  if (terminal === "cmd") {
+    return `robocopy ${leftArg} ${rightArg} /L /E /NJH /NJS`;
+  }
+  return `diff -ru ${leftArg} ${rightArg}`;
+}
+function resolveOptions(options) {
+  if (typeof options === "string") {
+    return {
+      terminal: options,
+      includeComments: true,
+      lineEnding: "\n"
+    };
+  }
+  const terminal = options?.terminal ?? resolveDefaultAuditTerminal(options?.hostPlatform);
+  return {
+    terminal,
+    includeComments: options?.includeComments ?? true,
+    lineEnding: options?.lineEnding ?? "\n"
+  };
+}
+function formatCommentLine(finding, terminal) {
+  const rawSummary = (finding.actionHint || finding.message || "").replace(/[\r\n]+/g, " ").trim();
+  const prefix = terminal === "cmd" ? "REM" : "#";
+  return rawSummary ? `${prefix} [${finding.kind}] ${finding.skillId}: ${rawSummary}` : `${prefix} [${finding.kind}] ${finding.skillId}`;
+}
+function buildAuditFindingCommand(finding, options) {
+  const { terminal } = resolveOptions(options);
+  const paths = resolveFindingPaths(finding);
+  switch (finding.kind) {
+    case "orphan-symlink": {
+      const target = paths[0] ?? finding.path;
+      return target ? buildRemoveCommand(target, false, terminal) : null;
+    }
+    case "readonly-plugin-exposure": {
+      const target = paths[0] ?? finding.path;
+      return target ? buildRemoveCommand(target, finding.fixable !== true, terminal) : null;
+    }
+    case "retired-install-root": {
+      const src = finding.path || paths[0];
+      const dest = finding.targetPath ?? paths[1];
+      if (!src || !dest) {
+        return src ? buildInspectCommand([src], terminal) : null;
+      }
+      return buildMigrateCommand(src, dest, terminal);
+    }
+    case "duplicate-same-digest":
+    case "plugin-name-collision": {
+      return paths.length > 0 ? buildInspectCommand(paths, terminal) : null;
+    }
+    case "digest-conflict":
+    case "copy-drifted":
+    case "copy-outdated": {
+      if (paths.length >= 2) {
+        return buildDiffCommand(paths[0], paths[1], terminal);
+      }
+      return paths.length === 1 ? buildInspectCommand(paths, terminal) : null;
+    }
+    default:
+      return null;
+  }
+}
+function buildAuditBatchCommandResult(findings, options) {
+  const resolved = resolveOptions(options);
+  const lines = [];
+  let commandCount = 0;
+  let actionableCount = 0;
+  for (const finding of findings) {
+    const command = buildAuditFindingCommand(finding, resolved.terminal);
+    if (resolved.includeComments) {
+      lines.push(formatCommentLine(finding, resolved.terminal));
+    }
+    if (command) {
+      lines.push(command);
+      commandCount += 1;
+      if (finding.kind === "orphan-symlink" || finding.kind === "readonly-plugin-exposure" || finding.kind === "retired-install-root") {
+        actionableCount += 1;
+      }
+    } else if (!resolved.includeComments) {
+      lines.push(formatCommentLine(finding, resolved.terminal));
+    }
+  }
+  return {
+    terminal: resolved.terminal,
+    script: lines.join(resolved.lineEnding),
+    commandCount,
+    actionableCount,
+    lines
+  };
+}
+
+// src/ui/audit-copy-helper.ts
+var WINDOWS_AUDIT_TERMINAL_OPTIONS = [
+  {
+    kind: "powershell",
+    label: "PowerShell",
+    badge: "powershell",
+    description: "Windows \u9ED8\u8BA4 \xB7 Remove-Item / C:\\..."
+  },
+  {
+    kind: "wsl",
+    label: "WSL",
+    badge: "wsl",
+    description: "Linux \u5B50\u7CFB\u7EDF \xB7 /mnt/c/..."
+  },
+  {
+    kind: "cmd",
+    label: "CMD",
+    badge: "cmd",
+    description: "\u547D\u4EE4\u63D0\u793A\u7B26 \xB7 del / rmdir"
+  },
+  {
+    kind: "gitbash",
+    label: "Git Bash",
+    badge: "gitbash",
+    description: "MINGW64 \xB7 /c/..."
+  }
+];
+var TERMINAL_LABELS = {
+  posix: "\u7EC8\u7AEF",
+  powershell: "PowerShell",
+  wsl: "WSL",
+  cmd: "CMD",
+  gitbash: "Git Bash"
+};
+function resolveAuditHostPlatform(input2) {
+  const reportPlatform = input2.reportHostPlatform?.trim();
+  if (reportPlatform) {
+    return reportPlatform;
+  }
+  const snapshotPlatform = input2.snapshotHostPlatform?.trim();
+  if (snapshotPlatform) {
+    return snapshotPlatform;
+  }
+  const ua = input2.userAgent !== void 0 ? input2.userAgent : typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const normalized = (ua ?? "").toLowerCase();
+  if (!normalized) {
+    return void 0;
+  }
+  if (/windows|win32|win64|wow64/.test(normalized)) {
+    return "win32";
+  }
+  if (/macintosh|mac os x|darwin/.test(normalized)) {
+    return "darwin";
+  }
+  if (/linux|x11/.test(normalized)) {
+    return "linux";
+  }
+  return void 0;
+}
+function shouldConfirmAuditTerminal(hostPlatform) {
+  return isWindowsHostPlatform(hostPlatform);
+}
+function buildAuditCopyPayload(findings, terminal, hostPlatform) {
+  return buildAuditBatchCommandResult(findings, {
+    terminal,
+    hostPlatform,
+    includeComments: true,
+    lineEnding: "\n"
+  });
+}
+function formatAuditCopyToast(result, findingsCount, options) {
+  if (!options.ok) {
+    return "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650\u540E\u91CD\u8BD5";
+  }
+  const count = result.commandCount > 0 ? result.commandCount : findingsCount;
+  if (options.includeTerminalLabel) {
+    const label = TERMINAL_LABELS[result.terminal] ?? result.terminal;
+    return `\u5DF2\u590D\u5236\u89E3\u51B3\u5168\u90E8\u95EE\u9898\u7684 ${label} \u7EC8\u7AEF\u547D\u4EE4\uFF08${count} \u6761\uFF09`;
+  }
+  return `\u5DF2\u590D\u5236\u89E3\u51B3\u5168\u90E8\u95EE\u9898\u7684\u7EC8\u7AEF\u547D\u4EE4\uFF08${count} \u6761\uFF09`;
+}
+async function handleAuditCopyAllAction(input2) {
+  if (input2.findings.length === 0) {
+    return { action: "noop" };
+  }
+  const hostPlatform = resolveAuditHostPlatform({
+    reportHostPlatform: input2.reportHostPlatform,
+    snapshotHostPlatform: input2.snapshotHostPlatform,
+    userAgent: input2.userAgent
+  });
+  if (!input2.confirmedTerminal && shouldConfirmAuditTerminal(hostPlatform)) {
+    return {
+      action: "needs-windows-confirm",
+      hostPlatform: hostPlatform ?? "win32",
+      defaultTerminal: resolveDefaultAuditTerminal(hostPlatform)
+    };
+  }
+  const terminal = input2.confirmedTerminal ?? "posix";
+  const result = buildAuditCopyPayload(input2.findings, terminal, hostPlatform);
+  const ok = await input2.copyText(result.script);
+  const toastMessage = formatAuditCopyToast(result, input2.findings.length, {
+    ok,
+    includeTerminalLabel: Boolean(input2.confirmedTerminal)
+  });
+  return {
+    action: "copied",
+    result,
+    ok,
+    toastMessage
+  };
+}
+
 // src/ui/workbench-view-model.ts
 var DEFAULT_SKILLS_PAGE_SIZE = 20;
 function normalizeGroupMeta(item) {
@@ -21667,14 +21985,63 @@ function createPluginAuditTabController() {
   let auditScope = "user";
   let auditLoading = false;
   let fixingKey = null;
+  let copyingAll = false;
+  let terminalModalOpen = false;
+  let selectedWinTerminal = "powershell";
+  let activeKeydownHandler = null;
   let auditError = null;
   let auditReport = null;
   let pluginFilterQuery = "";
   let currentContainer = null;
   let lastCtx = null;
+  const detachModalKeydown = () => {
+    if (activeKeydownHandler && typeof document !== "undefined") {
+      document.removeEventListener("keydown", activeKeydownHandler);
+      activeKeydownHandler = null;
+    }
+  };
   const rerender = () => {
     if (currentContainer && lastCtx) {
       controller.render(currentContainer, lastCtx);
+    }
+  };
+  const closeTerminalModal = () => {
+    if (!terminalModalOpen) {
+      return;
+    }
+    terminalModalOpen = false;
+    detachModalKeydown();
+    rerender();
+  };
+  const runCopyAll = async (confirmedTerminal) => {
+    if (!auditReport || auditReport.findings.length === 0 || copyingAll) {
+      return;
+    }
+    copyingAll = true;
+    try {
+      const outcome = await handleAuditCopyAllAction({
+        findings: auditReport.findings,
+        reportHostPlatform: auditReport.hostPlatform,
+        snapshotHostPlatform: lastCtx?.hostPlatform,
+        confirmedTerminal,
+        copyText: copyTextSafe
+      });
+      if (outcome.action === "needs-windows-confirm") {
+        selectedWinTerminal = outcome.defaultTerminal;
+        terminalModalOpen = true;
+        rerender();
+        return;
+      }
+      if (outcome.action === "copied") {
+        if (outcome.ok) {
+          terminalModalOpen = false;
+          detachModalKeydown();
+          rerender();
+        }
+        lastCtx?.onToast(outcome.toastMessage);
+      }
+    } finally {
+      copyingAll = false;
     }
   };
   const runAudit = async () => {
@@ -21683,6 +22050,8 @@ function createPluginAuditTabController() {
     }
     auditLoading = true;
     auditError = null;
+    terminalModalOpen = false;
+    detachModalKeydown();
     rerender();
     try {
       auditReport = await bridgeClient.runAudit(auditScope);
@@ -21739,6 +22108,8 @@ function createPluginAuditTabController() {
           onChange: (event) => {
             auditScope = event.target.value;
             auditReport = null;
+            terminalModalOpen = false;
+            detachModalKeydown();
             void runAudit();
           }
         },
@@ -21828,25 +22199,41 @@ function createPluginAuditTabController() {
           )
         );
         const fixableCount = auditReport.findings.filter((f) => f.fixable).length;
-        if (fixableCount > 0) {
+        if (auditReport.findings.length > 0) {
+          const summaryText = fixableCount > 0 ? `\u68C0\u6D4B\u5230 ${fixableCount} \u6761\u53EF\u4E00\u952E\u5B89\u5168\u6E05\u7406\u7684\u5F02\u5E38\u94FE\u63A5\uFF0C\u5171 ${auditReport.findings.length} \u6761\u5BA1\u8BA1\u53D1\u73B0\u9879\u3002` : `\u5171\u68C0\u6D4B\u5230 ${auditReport.findings.length} \u6761\u5BA1\u8BA1\u53D1\u73B0\u9879\uFF0C\u53EF\u4E00\u952E\u590D\u5236\u591A\u884C\u7EC8\u7AEF\u89E3\u51B3\u547D\u4EE4\u3002`;
           auditSection.appendChild(
             el(
               "div",
               { className: "sm-bulk-bar" },
               el(
-                "span",
-                { className: "sm-subtitle" },
-                `\u68C0\u6D4B\u5230 ${fixableCount} \u6761\u53EF\u4E00\u952E\u5B89\u5168\u6E05\u7406\u7684\u5F02\u5E38\u94FE\u63A5\uFF08\u65AD\u94FE\u6216\u53EA\u8BFB\u63D2\u4EF6\u66B4\u9732\uFF09\u3002`
+                "div",
+                { className: "sm-bulk-left" },
+                el("span", { className: "sm-subtitle" }, summaryText)
               ),
               el(
-                "button",
-                {
-                  type: "button",
-                  className: "sm-btn sm-btn-primary sm-btn-sm",
-                  disabled: auditLoading || fixingKey !== null,
-                  onClick: () => void runFixAudit({ key: "__all__" })
-                },
-                fixingKey === "__all__" ? "\u6B63\u5728\u6E05\u7406\u2026" : `\u4E00\u952E\u6E05\u7406\u5168\u90E8\u53EF\u4FEE\u590D\u9879 (${fixableCount})`
+                "div",
+                { className: "sm-bulk-right" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "sm-btn sm-btn-primary sm-btn-sm",
+                    "data-audit-copy-all": "true",
+                    disabled: auditLoading || fixingKey !== null,
+                    onClick: () => void runCopyAll()
+                  },
+                  "\u4E00\u952E\u590D\u5236\u89E3\u51B3\u5168\u90E8\u95EE\u9898"
+                ),
+                fixableCount > 0 ? el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "sm-btn sm-btn-sm",
+                    disabled: auditLoading || fixingKey !== null,
+                    onClick: () => void runFixAudit({ key: "__all__" })
+                  },
+                  fixingKey === "__all__" ? "\u6B63\u5728\u6E05\u7406\u2026" : `\u4E00\u952E\u6E05\u7406\u5168\u90E8\u53EF\u4FEE\u590D\u9879 (${fixableCount})`
+                ) : null
               )
             )
           );
@@ -22037,7 +22424,167 @@ function createPluginAuditTabController() {
           )
         );
       }
-      replaceContent(container, toolbar, auditSection, pluginSection);
+      detachModalKeydown();
+      let modalNode = null;
+      if (terminalModalOpen && auditReport && auditReport.findings.length > 0) {
+        const resolvedPlatform = resolveAuditHostPlatform({
+          reportHostPlatform: auditReport.hostPlatform,
+          snapshotHostPlatform: ctx.hostPlatform
+        });
+        const initialPreview = buildAuditCopyPayload(
+          auditReport.findings,
+          selectedWinTerminal,
+          resolvedPlatform
+        );
+        const previewMeta = el(
+          "span",
+          { className: "sm-field-label" },
+          `\u547D\u4EE4\u9884\u89C8\uFF08\u5171 ${initialPreview.commandCount} \u6761\u547D\u4EE4\uFF0C\u542B ${initialPreview.actionableCount} \u6761\u76F4\u63A5\u4FEE\u590D\uFF09`
+        );
+        const previewCode = el("code", void 0, initialPreview.script);
+        const previewPre = el(
+          "pre",
+          {
+            className: "sm-audit-preview-code",
+            "data-terminal-preview": selectedWinTerminal
+          },
+          previewCode
+        );
+        const optionLabels = [];
+        const updateSelectedTerminal = (nextTerminal) => {
+          selectedWinTerminal = nextTerminal;
+          for (const label of optionLabels) {
+            const kind = label.getAttribute("data-terminal-option");
+            label.classList.toggle("is-selected", kind === nextTerminal);
+          }
+          if (auditReport) {
+            const nextPreview = buildAuditCopyPayload(
+              auditReport.findings,
+              nextTerminal,
+              resolvedPlatform
+            );
+            previewMeta.textContent = `\u547D\u4EE4\u9884\u89C8\uFF08\u5171 ${nextPreview.commandCount} \u6761\u547D\u4EE4\uFF0C\u542B ${nextPreview.actionableCount} \u6761\u76F4\u63A5\u4FEE\u590D\uFF09`;
+            previewCode.textContent = nextPreview.script;
+            previewPre.setAttribute("data-terminal-preview", nextTerminal);
+          }
+        };
+        const radioGrid = el(
+          "div",
+          {
+            className: "sm-terminal-grid",
+            role: "radiogroup",
+            "aria-label": "Windows \u7EC8\u7AEF\u7C7B\u578B"
+          },
+          ...WINDOWS_AUDIT_TERMINAL_OPTIONS.map((opt) => {
+            const isSelected = selectedWinTerminal === opt.kind;
+            const radio = el("input", {
+              type: "radio",
+              name: "sm-audit-terminal",
+              value: opt.kind,
+              checked: isSelected,
+              onChange: () => updateSelectedTerminal(opt.kind)
+            });
+            const label = el(
+              "label",
+              {
+                className: `sm-terminal-option${isSelected ? " is-selected" : ""}`,
+                "data-terminal-option": opt.kind
+              },
+              el(
+                "div",
+                { className: "sm-terminal-option-head" },
+                radio,
+                el("strong", void 0, opt.label),
+                el("code", { className: "sm-code" }, opt.badge)
+              ),
+              el("span", { className: "sm-terminal-desc" }, opt.description)
+            );
+            optionLabels.push(label);
+            return label;
+          })
+        );
+        const backdrop = el(
+          "div",
+          {
+            className: "sm-modal-backdrop",
+            "data-audit-terminal-modal": "true",
+            role: "presentation",
+            onClick: (event) => {
+              if (event.target === backdrop) {
+                closeTerminalModal();
+              }
+            }
+          },
+          el(
+            "div",
+            {
+              className: "sm-modal",
+              role: "dialog",
+              "aria-modal": "true",
+              "aria-labelledby": "sm-audit-terminal-title"
+            },
+            el(
+              "div",
+              { className: "sm-modal-header" },
+              el("h3", { className: "sm-modal-title", id: "sm-audit-terminal-title" }, "\u9009\u62E9 Windows \u7EC8\u7AEF\u7C7B\u578B"),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "sm-btn sm-btn-ghost sm-btn-sm",
+                  "aria-label": "\u5173\u95ED",
+                  onClick: () => closeTerminalModal()
+                },
+                "\xD7"
+              )
+            ),
+            el(
+              "div",
+              { className: "sm-modal-body" },
+              el(
+                "p",
+                { className: "sm-subtitle" },
+                `\u68C0\u6D4B\u5230\u5F53\u524D\u5BBF\u4E3B\u4E3A Windows\uFF0C\u4E0D\u540C\u7EC8\u7AEF\u7684\u8DEF\u5F84\u683C\u5F0F\u4E0E\u547D\u4EE4\u8BED\u6CD5\u4E0D\u540C\u3002\u8BF7\u786E\u8BA4\u76EE\u6807\u7EC8\u7AEF\u540E\u590D\u5236\u5168\u90E8 ${auditReport.findings.length} \u9879\u7684\u89E3\u51B3\u547D\u4EE4\uFF1A`
+              ),
+              radioGrid,
+              el("div", { className: "sm-audit-preview" }, previewMeta, previewPre)
+            ),
+            el(
+              "div",
+              { className: "sm-modal-footer" },
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "sm-btn",
+                  onClick: () => closeTerminalModal()
+                },
+                "\u53D6\u6D88"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "sm-btn sm-btn-primary",
+                  "data-confirm-copy": "true",
+                  onClick: () => void runCopyAll(selectedWinTerminal)
+                },
+                "\u786E\u8BA4\u5E76\u590D\u5236"
+              )
+            )
+          )
+        );
+        if (typeof document !== "undefined") {
+          activeKeydownHandler = (event) => {
+            if (event.key === "Escape") {
+              closeTerminalModal();
+            }
+          };
+          document.addEventListener("keydown", activeKeydownHandler);
+        }
+        modalNode = backdrop;
+      }
+      replaceContent(container, toolbar, auditSection, pluginSection, modalNode);
     }
   };
   return controller;
@@ -23338,6 +23885,7 @@ function mountSkillsWorkbench() {
       });
     } else {
       pluginAuditController.render(pluginAuditPanel, {
+        hostPlatform: snapshot?.hostPlatform,
         activeWorkspace: snapshot?.activeWorkspace ?? {
           workspaceId: null,
           workspaceName: null,

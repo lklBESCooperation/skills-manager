@@ -1504,6 +1504,7 @@ export function mountSkillsWorkbench(): void {
       })
     } else {
       pluginAuditController.render(pluginAuditPanel, {
+        hostPlatform: snapshot?.hostPlatform,
         activeWorkspace: snapshot?.activeWorkspace ?? {
           workspaceId: null,
           workspaceName: null,

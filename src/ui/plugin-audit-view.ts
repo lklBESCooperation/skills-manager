@@ -1,7 +1,18 @@
 import type { PluginSkillRecord } from '../contracts/plugin-skill-contract'
-import type { SkillAuditFinding, SkillAuditReport } from '../contracts/skill-audit-contract'
+import type {
+  AuditTerminalKind,
+  HostPlatform,
+  SkillAuditFinding,
+  SkillAuditReport
+} from '../contracts/skill-audit-contract'
 import type { SkillPackScope } from '../contracts/skill-pack-contract'
 import type { AgentRegistrySummaryItem, WorkspaceContextSummary } from '../contracts/skill-ui-bridge-contract'
+import {
+  buildAuditCopyPayload,
+  handleAuditCopyAllAction,
+  resolveAuditHostPlatform,
+  WINDOWS_AUDIT_TERMINAL_OPTIONS
+} from './audit-copy-helper'
 import { bridgeClient, formatBridgeError } from './bridge-client'
 import { copyTextSafe, el, replaceContent } from './dom-helpers'
 import { filterPluginSkills, formatPluginActivationLabel } from './filter-model'
@@ -115,6 +126,7 @@ export type PluginAuditTabController = {
   render(
     container: HTMLElement,
     ctx: {
+      hostPlatform?: HostPlatform
       activeWorkspace: WorkspaceContextSummary
       pluginSkills: readonly PluginSkillRecord[]
       pluginScanError: string | null
@@ -142,15 +154,67 @@ export function createPluginAuditTabController(): PluginAuditTabController {
   let auditScope: SkillPackScope = 'user'
   let auditLoading = false
   let fixingKey: string | null = null
+  let copyingAll = false
+  let terminalModalOpen = false
+  let selectedWinTerminal: AuditTerminalKind = 'powershell'
+  let activeKeydownHandler: ((event: KeyboardEvent) => void) | null = null
   let auditError: string | null = null
   let auditReport: SkillAuditReport | null = null
   let pluginFilterQuery = ''
   let currentContainer: HTMLElement | null = null
   let lastCtx: Parameters<PluginAuditTabController['render']>[1] | null = null
 
+  const detachModalKeydown = (): void => {
+    if (activeKeydownHandler && typeof document !== 'undefined') {
+      document.removeEventListener('keydown', activeKeydownHandler)
+      activeKeydownHandler = null
+    }
+  }
+
   const rerender = (): void => {
     if (currentContainer && lastCtx) {
       controller.render(currentContainer, lastCtx)
+    }
+  }
+
+  const closeTerminalModal = (): void => {
+    if (!terminalModalOpen) {
+      return
+    }
+    terminalModalOpen = false
+    detachModalKeydown()
+    rerender()
+  }
+
+  const runCopyAll = async (confirmedTerminal?: AuditTerminalKind): Promise<void> => {
+    if (!auditReport || auditReport.findings.length === 0 || copyingAll) {
+      return
+    }
+    copyingAll = true
+    try {
+      const outcome = await handleAuditCopyAllAction({
+        findings: auditReport.findings,
+        reportHostPlatform: auditReport.hostPlatform,
+        snapshotHostPlatform: lastCtx?.hostPlatform,
+        confirmedTerminal,
+        copyText: copyTextSafe
+      })
+      if (outcome.action === 'needs-windows-confirm') {
+        selectedWinTerminal = outcome.defaultTerminal
+        terminalModalOpen = true
+        rerender()
+        return
+      }
+      if (outcome.action === 'copied') {
+        if (outcome.ok) {
+          terminalModalOpen = false
+          detachModalKeydown()
+          rerender()
+        }
+        lastCtx?.onToast(outcome.toastMessage)
+      }
+    } finally {
+      copyingAll = false
     }
   }
 
@@ -160,6 +224,8 @@ export function createPluginAuditTabController(): PluginAuditTabController {
     }
     auditLoading = true
     auditError = null
+    terminalModalOpen = false
+    detachModalKeydown()
     rerender()
     try {
       auditReport = await bridgeClient.runAudit(auditScope)
@@ -224,6 +290,8 @@ export function createPluginAuditTabController(): PluginAuditTabController {
           onChange: (event) => {
             auditScope = (event.target as HTMLSelectElement).value as SkillPackScope
             auditReport = null
+            terminalModalOpen = false
+            detachModalKeydown()
             void runAudit()
           }
         },
@@ -316,25 +384,47 @@ export function createPluginAuditTabController(): PluginAuditTabController {
           )
         )
         const fixableCount = auditReport.findings.filter((f) => f.fixable).length
-        if (fixableCount > 0) {
+        if (auditReport.findings.length > 0) {
+          const summaryText =
+            fixableCount > 0
+              ? `检测到 ${fixableCount} 条可一键安全清理的异常链接，共 ${auditReport.findings.length} 条审计发现项。`
+              : `共检测到 ${auditReport.findings.length} 条审计发现项，可一键复制多行终端解决命令。`
+
           auditSection.appendChild(
             el(
               'div',
               { className: 'sm-bulk-bar' },
               el(
-                'span',
-                { className: 'sm-subtitle' },
-                `检测到 ${fixableCount} 条可一键安全清理的异常链接（断链或只读插件暴露）。`
+                'div',
+                { className: 'sm-bulk-left' },
+                el('span', { className: 'sm-subtitle' }, summaryText)
               ),
               el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'sm-btn sm-btn-primary sm-btn-sm',
-                  disabled: auditLoading || fixingKey !== null,
-                  onClick: () => void runFixAudit({ key: '__all__' })
-                },
-                fixingKey === '__all__' ? '正在清理…' : `一键清理全部可修复项 (${fixableCount})`
+                'div',
+                { className: 'sm-bulk-right' },
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'sm-btn sm-btn-primary sm-btn-sm',
+                    'data-audit-copy-all': 'true',
+                    disabled: auditLoading || fixingKey !== null,
+                    onClick: () => void runCopyAll()
+                  },
+                  '一键复制解决全部问题'
+                ),
+                fixableCount > 0
+                  ? el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'sm-btn sm-btn-sm',
+                        disabled: auditLoading || fixingKey !== null,
+                        onClick: () => void runFixAudit({ key: '__all__' })
+                      },
+                      fixingKey === '__all__' ? '正在清理…' : `一键清理全部可修复项 (${fixableCount})`
+                    )
+                  : null
               )
             )
           )
@@ -544,7 +634,175 @@ export function createPluginAuditTabController(): PluginAuditTabController {
         )
       }
 
-      replaceContent(container, toolbar, auditSection, pluginSection)
+      detachModalKeydown()
+      let modalNode: HTMLElement | null = null
+
+      if (terminalModalOpen && auditReport && auditReport.findings.length > 0) {
+        const resolvedPlatform = resolveAuditHostPlatform({
+          reportHostPlatform: auditReport.hostPlatform,
+          snapshotHostPlatform: ctx.hostPlatform
+        })
+        const initialPreview = buildAuditCopyPayload(
+          auditReport.findings,
+          selectedWinTerminal,
+          resolvedPlatform
+        )
+
+        const previewMeta = el(
+          'span',
+          { className: 'sm-field-label' },
+          `命令预览（共 ${initialPreview.commandCount} 条命令，含 ${initialPreview.actionableCount} 条直接修复）`
+        )
+        const previewCode = el('code', undefined, initialPreview.script)
+        const previewPre = el(
+          'pre',
+          {
+            className: 'sm-audit-preview-code',
+            'data-terminal-preview': selectedWinTerminal
+          },
+          previewCode
+        )
+
+        const optionLabels: HTMLLabelElement[] = []
+        const updateSelectedTerminal = (nextTerminal: AuditTerminalKind): void => {
+          selectedWinTerminal = nextTerminal
+          for (const label of optionLabels) {
+            const kind = label.getAttribute('data-terminal-option')
+            label.classList.toggle('is-selected', kind === nextTerminal)
+          }
+          if (auditReport) {
+            const nextPreview = buildAuditCopyPayload(
+              auditReport.findings,
+              nextTerminal,
+              resolvedPlatform
+            )
+            previewMeta.textContent = `命令预览（共 ${nextPreview.commandCount} 条命令，含 ${nextPreview.actionableCount} 条直接修复）`
+            previewCode.textContent = nextPreview.script
+            previewPre.setAttribute('data-terminal-preview', nextTerminal)
+          }
+        }
+
+        const radioGrid = el(
+          'div',
+          {
+            className: 'sm-terminal-grid',
+            role: 'radiogroup',
+            'aria-label': 'Windows 终端类型'
+          },
+          ...WINDOWS_AUDIT_TERMINAL_OPTIONS.map((opt) => {
+            const isSelected = selectedWinTerminal === opt.kind
+            const radio = el('input', {
+              type: 'radio',
+              name: 'sm-audit-terminal',
+              value: opt.kind,
+              checked: isSelected,
+              onChange: () => updateSelectedTerminal(opt.kind)
+            })
+            const label = el(
+              'label',
+              {
+                className: `sm-terminal-option${isSelected ? ' is-selected' : ''}`,
+                'data-terminal-option': opt.kind
+              },
+              el(
+                'div',
+                { className: 'sm-terminal-option-head' },
+                radio,
+                el('strong', undefined, opt.label),
+                el('code', { className: 'sm-code' }, opt.badge)
+              ),
+              el('span', { className: 'sm-terminal-desc' }, opt.description)
+            )
+            optionLabels.push(label)
+            return label
+          })
+        )
+
+        const backdrop = el(
+          'div',
+          {
+            className: 'sm-modal-backdrop',
+            'data-audit-terminal-modal': 'true',
+            role: 'presentation',
+            onClick: (event) => {
+              if (event.target === backdrop) {
+                closeTerminalModal()
+              }
+            }
+          },
+          el(
+            'div',
+            {
+              className: 'sm-modal',
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-labelledby': 'sm-audit-terminal-title'
+            },
+            el(
+              'div',
+              { className: 'sm-modal-header' },
+              el('h3', { className: 'sm-modal-title', id: 'sm-audit-terminal-title' }, '选择 Windows 终端类型'),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sm-btn sm-btn-ghost sm-btn-sm',
+                  'aria-label': '关闭',
+                  onClick: () => closeTerminalModal()
+                },
+                '×'
+              )
+            ),
+            el(
+              'div',
+              { className: 'sm-modal-body' },
+              el(
+                'p',
+                { className: 'sm-subtitle' },
+                `检测到当前宿主为 Windows，不同终端的路径格式与命令语法不同。请确认目标终端后复制全部 ${auditReport.findings.length} 项的解决命令：`
+              ),
+              radioGrid,
+              el('div', { className: 'sm-audit-preview' }, previewMeta, previewPre)
+            ),
+            el(
+              'div',
+              { className: 'sm-modal-footer' },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sm-btn',
+                  onClick: () => closeTerminalModal()
+                },
+                '取消'
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sm-btn sm-btn-primary',
+                  'data-confirm-copy': 'true',
+                  onClick: () => void runCopyAll(selectedWinTerminal)
+                },
+                '确认并复制'
+              )
+            )
+          )
+        )
+
+        if (typeof document !== 'undefined') {
+          activeKeydownHandler = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+              closeTerminalModal()
+            }
+          }
+          document.addEventListener('keydown', activeKeydownHandler)
+        }
+
+        modalNode = backdrop
+      }
+
+      replaceContent(container, toolbar, auditSection, pluginSection, modalNode)
     }
   }
 
