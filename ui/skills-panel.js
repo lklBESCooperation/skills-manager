@@ -19935,6 +19935,116 @@ var AuditFixInputSchema = external_exports.object({
   paths: external_exports.array(external_exports.string().min(1)).optional()
 }).strict();
 
+// src/ui/dom-helpers.ts
+function el(tag, attrs, ...children) {
+  const node2 = document.createElement(tag);
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === void 0 || value === null || value === false) {
+        continue;
+      }
+      if (key === "onClick" && typeof value === "function") {
+        node2.addEventListener("click", value);
+        continue;
+      }
+      if (key === "onChange" && typeof value === "function") {
+        node2.addEventListener("change", value);
+        continue;
+      }
+      if (key === "onInput" && typeof value === "function") {
+        node2.addEventListener("input", value);
+        continue;
+      }
+      if (key === "className") {
+        node2.className = String(value);
+        continue;
+      }
+      if (value === true) {
+        node2.setAttribute(key, "");
+      } else {
+        node2.setAttribute(key, String(value));
+      }
+    }
+  }
+  appendChildren(node2, children);
+  return node2;
+}
+function appendChildren(parent, children) {
+  for (const child of children) {
+    if (child === void 0 || child === null || child === false) {
+      continue;
+    }
+    if (typeof child === "string" || typeof child === "number") {
+      parent.appendChild(document.createTextNode(String(child)));
+    } else {
+      parent.appendChild(child);
+    }
+  }
+}
+function replaceContent(target, ...children) {
+  target.replaceChildren();
+  appendChildren(target, children);
+}
+function createSwitchControl(input2) {
+  const btn = el(
+    "button",
+    {
+      type: "button",
+      role: "switch",
+      className: `sm-switch${input2.checked ? " is-on" : ""}${input2.pending ? " is-pending" : ""}`,
+      "aria-checked": String(input2.checked),
+      "aria-label": input2.label,
+      ...input2.pending ? { "aria-busy": "true" } : {},
+      disabled: Boolean(input2.disabled || input2.pending),
+      onClick: () => input2.onToggle()
+    },
+    el("span", { className: "sm-switch-thumb" })
+  );
+  return btn;
+}
+async function copyTextSafe(text) {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  textarea.remove();
+  return copied;
+}
+function triggerBlobDownload(filename, content, mimeType = "application/json;charset=utf-8") {
+  if (typeof document === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return false;
+  }
+  const blob = new Blob([content], { type: mimeType });
+  const url2 = URL.createObjectURL(blob);
+  const anchor2 = document.createElement("a");
+  anchor2.href = url2;
+  anchor2.download = filename;
+  anchor2.style.display = "none";
+  document.body.appendChild(anchor2);
+  anchor2.click();
+  anchor2.remove();
+  setTimeout(() => {
+    URL.revokeObjectURL(url2);
+  }, 1e3);
+  return true;
+}
+
 // src/ui/bridge-client.ts
 var BridgeUnavailableError = class extends Error {
   code = "bridge_unavailable";
@@ -20034,6 +20144,11 @@ var bridgeClient = {
       scope ? { scope } : void 0
     );
   },
+  fixAudit(input2 = {}) {
+    return getOrca().plugin.request(SKILL_BRIDGE_METHODS.auditFix, input2, {
+      timeoutMs: 6e4
+    });
+  },
   openWorkbenchPage() {
     const orca = getOrca();
     if (!orca.navigation || typeof orca.navigation.openPage !== "function") {
@@ -20042,17 +20157,22 @@ var bridgeClient = {
     return orca.navigation.openPage("skills-workbench");
   },
   async saveJsonFile(suggestedName, content) {
-    const orca = getOrca();
-    if (orca.files && typeof orca.files.saveAs === "function") {
-      const res = await orca.files.saveAs({
-        data: content,
-        suggestedName,
-        mimeType: "application/json"
-      });
-      return res.status;
+    const orca = typeof window !== "undefined" ? window.orca : void 0;
+    if (orca?.files && typeof orca.files.saveAs === "function") {
+      try {
+        const res = await orca.files.saveAs({
+          data: content,
+          suggestedName,
+          mimeType: "application/json"
+        });
+        return res.status;
+      } catch {
+      }
     }
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      await navigator.clipboard.writeText(content);
+    if (triggerBlobDownload(suggestedName, content)) {
+      return "saved";
+    }
+    if (await copyTextSafe(content)) {
       return "copied";
     }
     throw new Error("No file save or clipboard API available");
@@ -20068,74 +20188,6 @@ var bridgeClient = {
     });
   }
 };
-
-// src/ui/dom-helpers.ts
-function el(tag, attrs, ...children) {
-  const node2 = document.createElement(tag);
-  if (attrs) {
-    for (const [key, value] of Object.entries(attrs)) {
-      if (value === void 0 || value === null || value === false) {
-        continue;
-      }
-      if (key === "onClick" && typeof value === "function") {
-        node2.addEventListener("click", value);
-        continue;
-      }
-      if (key === "onChange" && typeof value === "function") {
-        node2.addEventListener("change", value);
-        continue;
-      }
-      if (key === "onInput" && typeof value === "function") {
-        node2.addEventListener("input", value);
-        continue;
-      }
-      if (key === "className") {
-        node2.className = String(value);
-        continue;
-      }
-      if (value === true) {
-        node2.setAttribute(key, "");
-      } else {
-        node2.setAttribute(key, String(value));
-      }
-    }
-  }
-  appendChildren(node2, children);
-  return node2;
-}
-function appendChildren(parent, children) {
-  for (const child of children) {
-    if (child === void 0 || child === null || child === false) {
-      continue;
-    }
-    if (typeof child === "string" || typeof child === "number") {
-      parent.appendChild(document.createTextNode(String(child)));
-    } else {
-      parent.appendChild(child);
-    }
-  }
-}
-function replaceContent(target, ...children) {
-  target.replaceChildren();
-  appendChildren(target, children);
-}
-function createSwitchControl(input2) {
-  const btn = el(
-    "button",
-    {
-      type: "button",
-      role: "switch",
-      className: `sm-switch${input2.checked ? " is-on" : ""}${input2.pending ? " is-pending" : ""}`,
-      "aria-checked": String(input2.checked),
-      "aria-label": input2.label,
-      ...input2.pending ? { "aria-busy": "true" } : {},
-      disabled: Boolean(input2.disabled || input2.pending),
-      onClick: () => input2.onToggle()
-    },
-    el("span", { className: "sm-switch-thumb" })
-  );
-  return btn;
-}
 
 // src/ui/filter-model.ts
 function filterManagedSkills(skills, filters) {

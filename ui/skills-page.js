@@ -20011,6 +20011,116 @@ var AuditFixInputSchema = external_exports.object({
   paths: external_exports.array(external_exports.string().min(1)).optional()
 }).strict();
 
+// src/ui/dom-helpers.ts
+function el(tag, attrs, ...children) {
+  const node2 = document.createElement(tag);
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === void 0 || value === null || value === false) {
+        continue;
+      }
+      if (key === "onClick" && typeof value === "function") {
+        node2.addEventListener("click", value);
+        continue;
+      }
+      if (key === "onChange" && typeof value === "function") {
+        node2.addEventListener("change", value);
+        continue;
+      }
+      if (key === "onInput" && typeof value === "function") {
+        node2.addEventListener("input", value);
+        continue;
+      }
+      if (key === "className") {
+        node2.className = String(value);
+        continue;
+      }
+      if (value === true) {
+        node2.setAttribute(key, "");
+      } else {
+        node2.setAttribute(key, String(value));
+      }
+    }
+  }
+  appendChildren(node2, children);
+  return node2;
+}
+function appendChildren(parent, children) {
+  for (const child of children) {
+    if (child === void 0 || child === null || child === false) {
+      continue;
+    }
+    if (typeof child === "string" || typeof child === "number") {
+      parent.appendChild(document.createTextNode(String(child)));
+    } else {
+      parent.appendChild(child);
+    }
+  }
+}
+function replaceContent(target, ...children) {
+  target.replaceChildren();
+  appendChildren(target, children);
+}
+function createSwitchControl(input2) {
+  const btn = el(
+    "button",
+    {
+      type: "button",
+      role: "switch",
+      className: `sm-switch${input2.checked ? " is-on" : ""}${input2.pending ? " is-pending" : ""}`,
+      "aria-checked": String(input2.checked),
+      "aria-label": input2.label,
+      ...input2.pending ? { "aria-busy": "true" } : {},
+      disabled: Boolean(input2.disabled || input2.pending),
+      onClick: () => input2.onToggle()
+    },
+    el("span", { className: "sm-switch-thumb" })
+  );
+  return btn;
+}
+async function copyTextSafe(text) {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  textarea.remove();
+  return copied;
+}
+function triggerBlobDownload(filename, content, mimeType = "application/json;charset=utf-8") {
+  if (typeof document === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return false;
+  }
+  const blob = new Blob([content], { type: mimeType });
+  const url2 = URL.createObjectURL(blob);
+  const anchor2 = document.createElement("a");
+  anchor2.href = url2;
+  anchor2.download = filename;
+  anchor2.style.display = "none";
+  document.body.appendChild(anchor2);
+  anchor2.click();
+  anchor2.remove();
+  setTimeout(() => {
+    URL.revokeObjectURL(url2);
+  }, 1e3);
+  return true;
+}
+
 // src/ui/bridge-client.ts
 var BridgeUnavailableError = class extends Error {
   code = "bridge_unavailable";
@@ -20110,6 +20220,11 @@ var bridgeClient = {
       scope ? { scope } : void 0
     );
   },
+  fixAudit(input2 = {}) {
+    return getOrca().plugin.request(SKILL_BRIDGE_METHODS.auditFix, input2, {
+      timeoutMs: 6e4
+    });
+  },
   openWorkbenchPage() {
     const orca = getOrca();
     if (!orca.navigation || typeof orca.navigation.openPage !== "function") {
@@ -20118,17 +20233,22 @@ var bridgeClient = {
     return orca.navigation.openPage("skills-workbench");
   },
   async saveJsonFile(suggestedName, content) {
-    const orca = getOrca();
-    if (orca.files && typeof orca.files.saveAs === "function") {
-      const res = await orca.files.saveAs({
-        data: content,
-        suggestedName,
-        mimeType: "application/json"
-      });
-      return res.status;
+    const orca = typeof window !== "undefined" ? window.orca : void 0;
+    if (orca?.files && typeof orca.files.saveAs === "function") {
+      try {
+        const res = await orca.files.saveAs({
+          data: content,
+          suggestedName,
+          mimeType: "application/json"
+        });
+        return res.status;
+      } catch {
+      }
     }
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      await navigator.clipboard.writeText(content);
+    if (triggerBlobDownload(suggestedName, content)) {
+      return "saved";
+    }
+    if (await copyTextSafe(content)) {
       return "copied";
     }
     throw new Error("No file save or clipboard API available");
@@ -20144,98 +20264,6 @@ var bridgeClient = {
     });
   }
 };
-
-// src/ui/dom-helpers.ts
-function el(tag, attrs, ...children) {
-  const node2 = document.createElement(tag);
-  if (attrs) {
-    for (const [key, value] of Object.entries(attrs)) {
-      if (value === void 0 || value === null || value === false) {
-        continue;
-      }
-      if (key === "onClick" && typeof value === "function") {
-        node2.addEventListener("click", value);
-        continue;
-      }
-      if (key === "onChange" && typeof value === "function") {
-        node2.addEventListener("change", value);
-        continue;
-      }
-      if (key === "onInput" && typeof value === "function") {
-        node2.addEventListener("input", value);
-        continue;
-      }
-      if (key === "className") {
-        node2.className = String(value);
-        continue;
-      }
-      if (value === true) {
-        node2.setAttribute(key, "");
-      } else {
-        node2.setAttribute(key, String(value));
-      }
-    }
-  }
-  appendChildren(node2, children);
-  return node2;
-}
-function appendChildren(parent, children) {
-  for (const child of children) {
-    if (child === void 0 || child === null || child === false) {
-      continue;
-    }
-    if (typeof child === "string" || typeof child === "number") {
-      parent.appendChild(document.createTextNode(String(child)));
-    } else {
-      parent.appendChild(child);
-    }
-  }
-}
-function replaceContent(target, ...children) {
-  target.replaceChildren();
-  appendChildren(target, children);
-}
-function createSwitchControl(input2) {
-  const btn = el(
-    "button",
-    {
-      type: "button",
-      role: "switch",
-      className: `sm-switch${input2.checked ? " is-on" : ""}${input2.pending ? " is-pending" : ""}`,
-      "aria-checked": String(input2.checked),
-      "aria-label": input2.label,
-      ...input2.pending ? { "aria-busy": "true" } : {},
-      disabled: Boolean(input2.disabled || input2.pending),
-      onClick: () => input2.onToggle()
-    },
-    el("span", { className: "sm-switch-thumb" })
-  );
-  return btn;
-}
-async function copyTextSafe(text) {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-    }
-  }
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  let copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } catch {
-    copied = false;
-  }
-  textarea.remove();
-  return copied;
-}
 
 // src/ui/filter-model.ts
 var DEFAULT_WORKBENCH_FILTERS = {
@@ -20481,6 +20509,31 @@ function createPacksTabController() {
       if (!data && !loading && !errorMsg) {
         void controller.load(scope);
       }
+      const topSaveCard = el(
+        "div",
+        { className: "sm-packs-top-card" },
+        el(
+          "div",
+          { className: "sm-packs-top-info" },
+          el("strong", void 0, "\u5FEB\u901F\u4FDD\u5B58\u5F53\u524D\u542F\u7528\u96C6"),
+          el("span", { className: "sm-subtitle" }, "\u5C06\u5F53\u524D\u5DF2\u542F\u7528\u7684\u53D7\u7BA1\u6280\u80FD\u76F4\u63A5\u4FDD\u5B58\u4E3A\u9759\u6001 Pack\uFF0C\u65B9\u4FBF\u4E00\u952E\u5207\u6362\u6216\u5BFC\u51FA\u5206\u4EAB\u3002")
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sm-btn sm-btn-primary",
+            "data-action": "save-current-pack",
+            onClick: () => {
+              showSaveCurrent = !showSaveCurrent;
+              showNewPack = false;
+              showImport = false;
+              rerender();
+            }
+          },
+          showSaveCurrent ? "\u6536\u8D77\u4FDD\u5B58\u8868\u5355" : "\u5C06\u5F53\u524D\u542F\u7528\u96C6\u4FDD\u5B58\u4E3A Pack"
+        )
+      );
       const toolbar = el(
         "div",
         { className: "sm-toolbar" },
@@ -20510,20 +20563,6 @@ function createPacksTabController() {
           "button",
           {
             type: "button",
-            className: "sm-btn sm-btn-primary",
-            onClick: () => {
-              showSaveCurrent = !showSaveCurrent;
-              showNewPack = false;
-              showImport = false;
-              rerender();
-            }
-          },
-          "\u5C06\u5F53\u524D\u542F\u7528\u96C6\u4FDD\u5B58\u4E3A Pack"
-        ),
-        el(
-          "button",
-          {
-            type: "button",
             className: "sm-btn",
             onClick: () => {
               showNewPack = !showNewPack;
@@ -20548,6 +20587,36 @@ function createPacksTabController() {
           },
           "\u5BFC\u5165 Pack JSON"
         ),
+        data && data.entries.length > 0 ? el(
+          "button",
+          {
+            type: "button",
+            className: "sm-btn",
+            disabled: loading || busyPackId !== null,
+            onClick: () => {
+              const entries = data?.entries ?? [];
+              void Promise.all(
+                entries.map((entry) => bridgeClient.exportPack({ scope, id: entry.pack.id }))
+              ).then((bundles) => {
+                const payload = bundles.length === 1 ? `${JSON.stringify(bundles[0], null, 2)}
+` : `${JSON.stringify({ format: "pmstudio-pack-collection-v1", scope, exportedAt: (/* @__PURE__ */ new Date()).toISOString(), packs: bundles }, null, 2)}
+`;
+                const fileName = bundles.length === 1 ? `${entries[0].pack.id}.pmstudio-pack.json` : `${scope}-packs.pmstudio-packs.json`;
+                return bridgeClient.saveJsonFile(fileName, payload);
+              }).then((status) => {
+                if (status === "saved") {
+                  ctx.onToast(`\u5DF2\u5BFC\u51FA ${entries.length} \u4E2A Pack JSON`);
+                } else if (status === "copied") {
+                  ctx.onToast(`\u5DF2\u590D\u5236 ${entries.length} \u4E2A Pack JSON \u5230\u526A\u8D34\u677F`);
+                }
+              }).catch((err) => {
+                errorMsg = formatBridgeError(err);
+                rerender();
+              });
+            }
+          },
+          "\u5BFC\u51FA JSON"
+        ) : null,
         el(
           "button",
           {
@@ -20559,7 +20628,7 @@ function createPacksTabController() {
           loading ? "\u52A0\u8F7D\u4E2D\u2026" : "\u5237\u65B0"
         )
       );
-      const nodes = [toolbar];
+      const nodes = [topSaveCard];
       if (errorMsg) {
         nodes.push(
           el(
@@ -20687,6 +20756,7 @@ function createPacksTabController() {
           )
         );
       }
+      nodes.push(toolbar);
       if (showNewPack) {
         const managedOnly = ctx.managedSkills;
         nodes.push(
@@ -21166,7 +21236,7 @@ function createPacksTabController() {
                               )
                             ).then((status) => {
                               if (status === "saved") {
-                                ctx.onToast(`\u5DF2\u5BFC\u51FA Pack\u300C${pack.name}\u300D`);
+                                ctx.onToast(`\u5DF2\u5BFC\u51FA Pack\u300C${pack.name}\u300DJSON`);
                               } else if (status === "copied") {
                                 ctx.onToast(`\u5DF2\u590D\u5236 Pack\u300C${pack.name}\u300DJSON \u5230\u526A\u8D34\u677F`);
                               }
@@ -21176,7 +21246,29 @@ function createPacksTabController() {
                             });
                           }
                         },
-                        "\u5BFC\u51FA"
+                        "\u5BFC\u51FA JSON"
+                      ),
+                      el(
+                        "button",
+                        {
+                          type: "button",
+                          className: "sm-btn sm-btn-sm",
+                          disabled: isBusy,
+                          onClick: () => {
+                            void bridgeClient.exportPack({ scope, id: pack.id }).then(
+                              (bundle) => copyTextSafe(`${JSON.stringify(bundle, null, 2)}
+`)
+                            ).then((ok) => {
+                              ctx.onToast(
+                                ok ? `\u5DF2\u590D\u5236 Pack\u300C${pack.name}\u300DJSON` : "\u590D\u5236 JSON \u5931\u8D25"
+                              );
+                            }).catch((err) => {
+                              errorMsg = formatBridgeError(err);
+                              rerender();
+                            });
+                          }
+                        },
+                        "\u590D\u5236 JSON"
                       ),
                       el(
                         "button",
@@ -21333,6 +21425,149 @@ function createPacksTabController() {
   return controller;
 }
 
+// src/ui/workbench-view-model.ts
+var DEFAULT_SKILLS_PAGE_SIZE = 20;
+function normalizeGroupMeta(item) {
+  const groupKind = item.groupKind === "repo" ? "repo" : "parent-dir";
+  const groupLabel = item.groupLabel?.trim() || "\u672A\u5206\u7EC4\u76EE\u5F55";
+  const groupKey = item.groupKey?.trim() || `${groupKind === "repo" ? "repo" : "dir"}:${groupLabel}`;
+  return { groupKind, groupKey, groupLabel };
+}
+function groupSkillsByOrigin(items) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const meta3 = normalizeGroupMeta(item);
+    let group = byKey.get(meta3.groupKey);
+    if (!group) {
+      group = {
+        groupKind: meta3.groupKind,
+        groupKey: meta3.groupKey,
+        groupLabel: meta3.groupLabel,
+        items: []
+      };
+      byKey.set(meta3.groupKey, group);
+    }
+    group.items.push(item);
+  }
+  const groups = [...byKey.values()].sort((a, b) => {
+    const kindOrder = (a.groupKind === "repo" ? 0 : 1) - (b.groupKind === "repo" ? 0 : 1);
+    if (kindOrder !== 0) {
+      return kindOrder;
+    }
+    const labelOrder = a.groupLabel.localeCompare(b.groupLabel, void 0, { sensitivity: "base" });
+    if (labelOrder !== 0) {
+      return labelOrder;
+    }
+    return a.groupKey.localeCompare(b.groupKey);
+  });
+  const orderedItems = groups.flatMap((group) => group.items);
+  return { groups, orderedItems };
+}
+function paginateGroupedSkills(items, options) {
+  const pageSize = Math.max(1, options.pageSize ?? DEFAULT_SKILLS_PAGE_SIZE);
+  const { groups, orderedItems } = groupSkillsByOrigin(items);
+  const totalItems = orderedItems.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const currentPage = options.showAll ? 1 : Math.min(Math.max(1, Math.floor(options.page || 1)), totalPages);
+  const startIndex = options.showAll ? 0 : (currentPage - 1) * pageSize;
+  const endIndex = options.showAll ? totalItems : Math.min(totalItems, startIndex + pageSize);
+  const pageItems = orderedItems.slice(startIndex, endIndex);
+  const totalByKey = new Map(groups.map((group) => [group.groupKey, group.items.length]));
+  const visibleMap = /* @__PURE__ */ new Map();
+  for (const item of pageItems) {
+    const meta3 = normalizeGroupMeta(item);
+    let group = visibleMap.get(meta3.groupKey);
+    if (!group) {
+      group = {
+        groupKind: meta3.groupKind,
+        groupKey: meta3.groupKey,
+        groupLabel: meta3.groupLabel,
+        items: [],
+        totalGroupCount: totalByKey.get(meta3.groupKey) ?? 0
+      };
+      visibleMap.set(meta3.groupKey, group);
+    }
+    group.items.push(item);
+  }
+  return {
+    currentPage,
+    totalPages,
+    pageSize,
+    totalItems,
+    startIndex,
+    endIndex,
+    showAll: options.showAll,
+    visibleGroups: [...visibleMap.values()],
+    allGroupsCount: groups.length
+  };
+}
+function selectEnabledDropdownAgents(agentRegistry, managedSkills = [], resolvedMatrices = /* @__PURE__ */ new Map()) {
+  const supported = agentRegistry.filter((agent) => agent.capability !== "unsupported");
+  if (supported.length === 0) {
+    return [];
+  }
+  const activeInSkills = /* @__PURE__ */ new Set();
+  for (const skill of managedSkills) {
+    for (const [agentId, on] of Object.entries(skill.agents ?? {})) {
+      if (on === true) {
+        activeInSkills.add(agentId);
+      }
+    }
+  }
+  for (const matrix of resolvedMatrices.values()) {
+    for (const [agentId, on] of Object.entries(matrix.agents)) {
+      if (on === true) {
+        activeInSkills.add(agentId);
+      }
+    }
+  }
+  const hasDetectionFlags = supported.some(
+    (agent) => typeof agent.enabled === "boolean" || typeof agent.detected === "boolean"
+  );
+  const filtered = hasDetectionFlags ? supported.filter(
+    (agent) => Boolean(agent.enabled || agent.detected || activeInSkills.has(agent.id))
+  ) : activeInSkills.size > 0 ? supported.filter((agent) => activeInSkills.has(agent.id)) : supported;
+  return [...filtered].sort((a, b) => {
+    if (a.id === "pi" && b.id !== "pi") return -1;
+    if (b.id === "pi" && a.id !== "pi") return 1;
+    return 0;
+  });
+}
+function resolveDefaultSelectedAgent(dropdownAgents, currentSelection, userTouchedSelection) {
+  if (dropdownAgents.length === 0) {
+    return null;
+  }
+  if (!userTouchedSelection && dropdownAgents.some((agent) => agent.id === "pi")) {
+    return "pi";
+  }
+  if (currentSelection && dropdownAgents.some((agent) => agent.id === currentSelection)) {
+    return currentSelection;
+  }
+  return dropdownAgents[0]?.id ?? null;
+}
+function getAuditFindingAction(finding) {
+  if (finding.fixable) {
+    if (finding.kind === "orphan-symlink") {
+      return { type: "fix", label: "\u4E00\u952E\u6E05\u7406\u65AD\u94FE" };
+    }
+    if (finding.kind === "readonly-plugin-exposure") {
+      return { type: "fix", label: "\u4E00\u952E\u79FB\u9664\u66B4\u9732\u94FE\u63A5" };
+    }
+  }
+  switch (finding.kind) {
+    case "duplicate-same-digest":
+      return { type: "navigate-adopt", label: "\u524D\u5F80\u5F85\u7EB3\u7BA1" };
+    case "digest-conflict":
+    case "copy-drifted":
+    case "copy-outdated":
+    case "retired-install-root":
+    case "plugin-name-collision":
+      return { type: "navigate-skill", label: "\u524D\u5F80\u6280\u80FD\u5217\u8868\u67E5\u770B" };
+    default:
+      return null;
+  }
+}
+
 // src/ui/plugin-audit-view.ts
 function createPluginSkillCard(skill, agentMap, onToast) {
   const agentName = agentMap.get(skill.agent)?.displayName ?? skill.agent;
@@ -21431,29 +21666,62 @@ function severityBadgeClass(severity) {
 function createPluginAuditTabController() {
   let auditScope = "user";
   let auditLoading = false;
+  let fixingKey = null;
   let auditError = null;
   let auditReport = null;
   let pluginFilterQuery = "";
   let currentContainer = null;
   let lastCtx = null;
+  const rerender = () => {
+    if (currentContainer && lastCtx) {
+      controller.render(currentContainer, lastCtx);
+    }
+  };
   const runAudit = async () => {
-    if (auditLoading) {
+    if (auditLoading || fixingKey !== null) {
       return;
     }
     auditLoading = true;
     auditError = null;
-    if (currentContainer && lastCtx) {
-      controller.render(currentContainer, lastCtx);
-    }
+    rerender();
     try {
       auditReport = await bridgeClient.runAudit(auditScope);
     } catch (error62) {
       auditError = formatBridgeError(error62);
     } finally {
       auditLoading = false;
-      if (currentContainer && lastCtx) {
-        controller.render(currentContainer, lastCtx);
+      rerender();
+    }
+  };
+  const runFixAudit = async (input2) => {
+    if (auditLoading || fixingKey !== null) {
+      return;
+    }
+    fixingKey = input2.key;
+    auditError = null;
+    rerender();
+    try {
+      const res = await bridgeClient.fixAudit({
+        scope: auditScope,
+        ...input2.kinds ? { kinds: input2.kinds } : {},
+        ...input2.paths ? { paths: input2.paths } : {}
+      });
+      auditReport = res.report;
+      if (res.fixedPaths.length > 0) {
+        lastCtx?.onToast(
+          `\u5DF2\u81EA\u52A8\u6E05\u7406 ${res.fixedPaths.length} \u9879${res.skipped.length > 0 ? `\uFF0C\u8DF3\u8FC7 ${res.skipped.length} \u9879` : ""}`
+        );
+        await lastCtx?.onAfterMutate?.();
+      } else if (res.skipped.length > 0) {
+        lastCtx?.onToast(`\u672A\u6267\u884C\u81EA\u52A8\u6E05\u7406\uFF1A${res.skipped.map((s) => s.reason).join("\uFF1B")}`);
+      } else {
+        lastCtx?.onToast("\u672A\u53D1\u73B0\u53EF\u81EA\u52A8\u6E05\u7406\u7684\u9879\u76EE");
       }
+    } catch (error62) {
+      auditError = formatBridgeError(error62);
+    } finally {
+      fixingKey = null;
+      rerender();
     }
   };
   const controller = {
@@ -21559,6 +21827,30 @@ function createPluginAuditTabController() {
             el("div", { className: "sm-kpi" }, el("span", { className: "sm-kpi-val" }, s.readonlyPluginExposures), el("span", { className: "sm-kpi-label" }, "\u53EA\u8BFB\u76EE\u5F55\u66B4\u9732"))
           )
         );
+        const fixableCount = auditReport.findings.filter((f) => f.fixable).length;
+        if (fixableCount > 0) {
+          auditSection.appendChild(
+            el(
+              "div",
+              { className: "sm-bulk-bar" },
+              el(
+                "span",
+                { className: "sm-subtitle" },
+                `\u68C0\u6D4B\u5230 ${fixableCount} \u6761\u53EF\u4E00\u952E\u5B89\u5168\u6E05\u7406\u7684\u5F02\u5E38\u94FE\u63A5\uFF08\u65AD\u94FE\u6216\u53EA\u8BFB\u63D2\u4EF6\u66B4\u9732\uFF09\u3002`
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "sm-btn sm-btn-primary sm-btn-sm",
+                  disabled: auditLoading || fixingKey !== null,
+                  onClick: () => void runFixAudit({ key: "__all__" })
+                },
+                fixingKey === "__all__" ? "\u6B63\u5728\u6E05\u7406\u2026" : `\u4E00\u952E\u6E05\u7406\u5168\u90E8\u53EF\u4FEE\u590D\u9879 (${fixableCount})`
+              )
+            )
+          );
+        }
         if (auditReport.findings.length === 0) {
           auditSection.appendChild(
             el(
@@ -21572,8 +21864,11 @@ function createPluginAuditTabController() {
             el(
               "div",
               { className: "sm-list" },
-              ...auditReport.findings.map(
-                (finding) => el(
+              ...auditReport.findings.map((finding) => {
+                const action = getAuditFindingAction(finding);
+                const isFixingThis = fixingKey === finding.path || fixingKey === "__all__";
+                const disableActions = auditLoading || fixingKey !== null;
+                return el(
                   "div",
                   { className: "sm-skill-card" },
                   el(
@@ -21584,10 +21879,82 @@ function createPluginAuditTabController() {
                     el("strong", void 0, finding.skillId),
                     finding.agent ? el("span", { className: "sm-badge" }, finding.agent) : null
                   ),
-                  el("p", { className: "sm-skill-desc" }, finding.message),
-                  el("span", { className: "sm-skill-id" }, finding.path)
-                )
-              )
+                  el("p", { className: "sm-skill-desc is-expanded" }, finding.message),
+                  el(
+                    "span",
+                    { className: "sm-skill-id", title: finding.path },
+                    finding.targetPath ? `${finding.path} \u2192 ${finding.targetPath}` : finding.path
+                  ),
+                  finding.actionHint ? el("p", { className: "sm-audit-hint" }, `\u5EFA\u8BAE\u64CD\u4F5C\uFF1A${finding.actionHint}`) : null,
+                  finding.suggestedCommand ? el(
+                    "div",
+                    { className: "sm-audit-cmd-row" },
+                    el("code", { className: "sm-code sm-audit-cmd" }, finding.suggestedCommand),
+                    el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "sm-btn sm-btn-sm",
+                        onClick: () => {
+                          void copyTextSafe(finding.suggestedCommand).then(
+                            (ok) => ctx.onToast(ok ? "\u5DF2\u590D\u5236\u5EFA\u8BAE\u547D\u4EE4" : "\u590D\u5236\u5931\u8D25")
+                          );
+                        }
+                      },
+                      "\u590D\u5236\u547D\u4EE4"
+                    )
+                  ) : null,
+                  el(
+                    "div",
+                    { className: "sm-audit-actions" },
+                    action?.type === "fix" && (finding.kind === "orphan-symlink" || finding.kind === "readonly-plugin-exposure") ? el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "sm-btn sm-btn-primary sm-btn-sm",
+                        disabled: disableActions,
+                        onClick: () => void runFixAudit({
+                          key: finding.path,
+                          kinds: [finding.kind],
+                          paths: [finding.path]
+                        })
+                      },
+                      isFixingThis ? "\u4FEE\u590D\u4E2D\u2026" : action.label
+                    ) : action && ctx.onNavigateToSkill ? el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "sm-btn sm-btn-primary sm-btn-sm",
+                        onClick: () => ctx.onNavigateToSkill?.(finding.skillId)
+                      },
+                      action.label
+                    ) : null,
+                    el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "sm-btn sm-btn-sm",
+                        onClick: () => {
+                          void copyTextSafe(finding.path).then(
+                            (ok) => ctx.onToast(ok ? "\u5DF2\u590D\u5236\u8DEF\u5F84" : "\u590D\u5236\u5931\u8D25")
+                          );
+                        }
+                      },
+                      "\u590D\u5236\u8DEF\u5F84"
+                    ),
+                    el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "sm-btn sm-btn-sm",
+                        disabled: disableActions,
+                        onClick: () => void runAudit()
+                      },
+                      "\u5237\u65B0\u91CD\u626B"
+                    )
+                  )
+                );
+              })
             )
           );
         }
@@ -21701,12 +22068,19 @@ function mountSkillsWorkbench() {
   let filters = { ...DEFAULT_WORKBENCH_FILTERS };
   let targetWriteScope = "user";
   let targetScopeInitialized = false;
-  let selectedAgentId = "claude";
+  let selectedAgentId = "pi";
+  let agentSelectionTouched = false;
+  let managedPage = 1;
+  let managedShowAll = false;
+  let adoptPage = 1;
+  let adoptShowAll = false;
   const selectedRowKeys = /* @__PURE__ */ new Set();
   const selectedAdoptKeys = /* @__PURE__ */ new Set();
   const pendingRowKeys = /* @__PURE__ */ new Set();
   const expandedAgents = /* @__PURE__ */ new Set();
   const expandedDescriptions = /* @__PURE__ */ new Set();
+  const collapsedManagedGroups = /* @__PURE__ */ new Set();
+  const collapsedAdoptGroups = /* @__PURE__ */ new Set();
   const matrixFilterByRow = /* @__PURE__ */ new Map();
   const agentMatrixCache = new AgentMatrixCache();
   let bulkBusy = false;
@@ -22279,11 +22653,13 @@ function mountSkillsWorkbench() {
       searchInputRef = el("input", {
         type: "search",
         className: "sm-input",
-        placeholder: "\u641C\u7D22\u6280\u80FD\u540D\u79F0\u3001\u63CF\u8FF0\u3001ID\u3001\u6807\u7B7E\u6216\u63D2\u4EF6\u2026",
+        placeholder: "\u641C\u7D22\u6280\u80FD\u540D\u79F0\u3001\u63CF\u8FF0\u3001ID \u6216\u6807\u7B7E\u2026",
         maxlength: 200,
         value: filters.query,
         onInput: (event) => {
           filters.query = event.target.value;
+          managedPage = 1;
+          adoptPage = 1;
           renderInstalledSectionsOnly();
         }
       });
@@ -22292,6 +22668,8 @@ function mountSkillsWorkbench() {
     }
     const clearFilters = () => {
       filters = { ...DEFAULT_WORKBENCH_FILTERS };
+      managedPage = 1;
+      adoptPage = 1;
       if (searchInputRef) {
         searchInputRef.value = "";
       }
@@ -22312,6 +22690,8 @@ function mountSkillsWorkbench() {
             title: "\u6E05\u9664\u641C\u7D22",
             onClick: () => {
               filters.query = "";
+              managedPage = 1;
+              adoptPage = 1;
               if (searchInputRef) {
                 searchInputRef.value = "";
               }
@@ -22328,6 +22708,8 @@ function mountSkillsWorkbench() {
           "aria-label": "\u4F5C\u7528\u57DF\u7B5B\u9009",
           onChange: (e) => {
             filters.scope = e.target.value;
+            managedPage = 1;
+            adoptPage = 1;
             renderInstalledTab();
           }
         },
@@ -22350,6 +22732,8 @@ function mountSkillsWorkbench() {
           "aria-label": "\u72B6\u6001\u7B5B\u9009",
           onChange: (e) => {
             filters.status = e.target.value;
+            managedPage = 1;
+            adoptPage = 1;
             renderInstalledTab();
           }
         },
@@ -22412,6 +22796,8 @@ function mountSkillsWorkbench() {
       filteredPlugins,
       () => {
         filters = { ...DEFAULT_WORKBENCH_FILTERS };
+        managedPage = 1;
+        adoptPage = 1;
         if (searchInputRef) {
           searchInputRef.value = "";
         }
@@ -22419,9 +22805,98 @@ function mountSkillsWorkbench() {
       }
     );
   };
+  const renderGroupHeader = (group, collapsedSet) => {
+    const isCollapsed = collapsedSet.has(group.groupKey);
+    const countLabel = group.items.length === group.totalGroupCount ? `${group.totalGroupCount} \u4E2A\u6280\u80FD` : `\u672C\u9875 ${group.items.length} / \u5171 ${group.totalGroupCount} \u4E2A\u6280\u80FD`;
+    return el(
+      "button",
+      {
+        type: "button",
+        className: "sm-group-header",
+        "aria-expanded": String(!isCollapsed),
+        title: group.groupKey,
+        onClick: () => {
+          if (isCollapsed) {
+            collapsedSet.delete(group.groupKey);
+          } else {
+            collapsedSet.add(group.groupKey);
+          }
+          renderInstalledSectionsOnly();
+        }
+      },
+      el(
+        "div",
+        { className: "sm-group-title-left" },
+        el("span", { className: "sm-group-chevron" }, isCollapsed ? "\u25B6" : "\u25BC"),
+        el(
+          "span",
+          {
+            className: `sm-badge ${group.groupKind === "repo" ? "sm-badge-primary" : ""}`
+          },
+          group.groupKind === "repo" ? "\u4ED3\u5E93" : "\u76EE\u5F55"
+        ),
+        el("span", { className: "sm-group-name" }, group.groupLabel)
+      ),
+      el("span", { className: "sm-badge" }, countLabel)
+    );
+  };
+  const renderPaginationBar = (pagination, onPageChange, onToggleShowAll) => {
+    if (pagination.totalItems <= pagination.pageSize) {
+      return null;
+    }
+    return el(
+      "div",
+      { className: "sm-pagination" },
+      el(
+        "span",
+        { className: "sm-pagination-info" },
+        pagination.showAll ? `\u5DF2\u5C55\u5F00\u5168\u90E8 ${pagination.totalItems} \u6761` : `\u7B2C ${pagination.currentPage} / ${pagination.totalPages} \u9875 \xB7 \u663E\u793A ${pagination.startIndex + 1}-${pagination.endIndex} / \u5171 ${pagination.totalItems} \u6761`
+      ),
+      el(
+        "div",
+        { className: "sm-pagination-actions" },
+        !pagination.showAll ? el(
+          "button",
+          {
+            type: "button",
+            className: "sm-btn sm-btn-sm",
+            disabled: pagination.currentPage <= 1,
+            onClick: () => onPageChange(pagination.currentPage - 1)
+          },
+          "\u4E0A\u4E00\u9875"
+        ) : null,
+        !pagination.showAll ? el(
+          "button",
+          {
+            type: "button",
+            className: "sm-btn sm-btn-sm",
+            disabled: pagination.currentPage >= pagination.totalPages,
+            onClick: () => onPageChange(pagination.currentPage + 1)
+          },
+          "\u4E0B\u4E00\u9875"
+        ) : null,
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sm-btn sm-btn-sm",
+            onClick: onToggleShowAll
+          },
+          pagination.showAll ? "\u6062\u590D\u5206\u9875" : `\u5C55\u5F00\u5168\u90E8 (${pagination.totalItems})`
+        )
+      )
+    );
+  };
   const renderInstalledSectionsInto = (container, snap, agentMap, filteredManaged, filteredAdoptable, filteredPlugins, clearFilters) => {
     const nodes = [];
+    const managedPagination = paginateGroupedSkills(filteredManaged, {
+      page: managedPage,
+      pageSize: DEFAULT_SKILLS_PAGE_SIZE,
+      showAll: managedShowAll
+    });
+    managedPage = managedPagination.currentPage;
     const managedSection = el("section", { className: "sm-section" });
+    const allManagedGroupsCollapsed = managedPagination.visibleGroups.length > 0 && managedPagination.visibleGroups.every((g) => collapsedManagedGroups.has(g.groupKey));
     managedSection.appendChild(
       el(
         "div",
@@ -22430,16 +22905,56 @@ function mountSkillsWorkbench() {
           "h2",
           { className: "sm-section-title" },
           `\u53D7\u7BA1\u6280\u80FD (${filteredManaged.length} / ${snap.managedSkills.length})`
+        ),
+        el(
+          "div",
+          { className: "sm-header-actions" },
+          managedPagination.visibleGroups.length > 1 ? el(
+            "button",
+            {
+              type: "button",
+              className: "sm-btn sm-btn-sm",
+              onClick: () => {
+                if (allManagedGroupsCollapsed) {
+                  for (const g of managedPagination.visibleGroups) {
+                    collapsedManagedGroups.delete(g.groupKey);
+                  }
+                } else {
+                  for (const g of managedPagination.visibleGroups) {
+                    collapsedManagedGroups.add(g.groupKey);
+                  }
+                }
+                renderInstalledSectionsOnly();
+              }
+            },
+            allManagedGroupsCollapsed ? "\u5C55\u5F00\u5168\u90E8\u5206\u7EC4" : "\u6536\u8D77\u5168\u90E8\u5206\u7EC4"
+          ) : null,
+          managedPagination.totalItems > managedPagination.pageSize ? el(
+            "button",
+            {
+              type: "button",
+              className: "sm-btn sm-btn-sm",
+              onClick: () => {
+                managedShowAll = !managedShowAll;
+                managedPage = 1;
+                renderInstalledSectionsOnly();
+              }
+            },
+            managedShowAll ? "\u6062\u590D\u5206\u9875" : `\u5C55\u5F00\u5168\u90E8 (${managedPagination.totalItems})`
+          ) : null
         )
       )
     );
     if (filteredManaged.length > 0) {
       const allFilteredSelected = filteredManaged.length > 0 && filteredManaged.every((item) => selectedRowKeys.has(item.rowKey));
       const selectedItems = snap.managedSkills.filter((item) => selectedRowKeys.has(item.rowKey));
-      const supportedAgents = snap.agentRegistry.filter((a) => a.capability !== "unsupported");
-      if (!supportedAgents.some((a) => a.id === selectedAgentId) && supportedAgents[0]) {
-        selectedAgentId = supportedAgents[0].id;
-      }
+      const dropdownAgents = selectEnabledDropdownAgents(snap.agentRegistry, snap.managedSkills);
+      const activeAgentId = resolveDefaultSelectedAgent(
+        dropdownAgents,
+        selectedAgentId,
+        agentSelectionTouched
+      );
+      selectedAgentId = activeAgentId;
       managedSection.appendChild(
         el(
           "div",
@@ -22515,14 +23030,17 @@ function mountSkillsWorkbench() {
               {
                 className: "sm-select",
                 "aria-label": "\u76EE\u6807 Agent",
+                disabled: dropdownAgents.length === 0,
                 onChange: (e) => {
-                  selectedAgentId = e.target.value;
+                  const val = e.target.value;
+                  selectedAgentId = val ? val : null;
+                  agentSelectionTouched = true;
                 }
               },
-              ...supportedAgents.map(
+              ...dropdownAgents.length === 0 ? [el("option", { value: "", selected: true }, "\u6682\u65E0\u5DF2\u542F\u7528 Agent")] : dropdownAgents.map(
                 (agent) => el(
                   "option",
-                  { value: agent.id, selected: agent.id === selectedAgentId },
+                  { value: agent.id, selected: agent.id === activeAgentId },
                   agent.displayName
                 )
               )
@@ -22532,13 +23050,16 @@ function mountSkillsWorkbench() {
               {
                 type: "button",
                 className: "sm-btn sm-btn-sm",
-                disabled: selectedItems.length === 0 || bulkBusy,
-                onClick: () => void runMutation({
-                  items: selectedItems,
-                  kind: "enable",
-                  agents: { [selectedAgentId]: true },
-                  successText: `\u5DF2\u4E3A ${selectedItems.length} \u4E2A\u6280\u80FD\u542F\u7528 ${agentMap.get(selectedAgentId)?.displayName ?? selectedAgentId}`
-                })
+                disabled: selectedItems.length === 0 || bulkBusy || !activeAgentId,
+                onClick: () => {
+                  if (!activeAgentId) return;
+                  void runMutation({
+                    items: selectedItems,
+                    kind: "enable",
+                    agents: { [activeAgentId]: true },
+                    successText: `\u5DF2\u4E3A ${selectedItems.length} \u4E2A\u6280\u80FD\u542F\u7528 ${agentMap.get(activeAgentId)?.displayName ?? activeAgentId}`
+                  });
+                }
               },
               "\u5BF9\u6240\u9009\u542F\u7528\u8BE5 Agent"
             ),
@@ -22547,13 +23068,16 @@ function mountSkillsWorkbench() {
               {
                 type: "button",
                 className: "sm-btn sm-btn-sm",
-                disabled: selectedItems.length === 0 || bulkBusy,
-                onClick: () => void runMutation({
-                  items: selectedItems,
-                  kind: "disable",
-                  agents: { [selectedAgentId]: false },
-                  successText: `\u5DF2\u4E3A ${selectedItems.length} \u4E2A\u6280\u80FD\u505C\u7528 ${agentMap.get(selectedAgentId)?.displayName ?? selectedAgentId}`
-                })
+                disabled: selectedItems.length === 0 || bulkBusy || !activeAgentId,
+                onClick: () => {
+                  if (!activeAgentId) return;
+                  void runMutation({
+                    items: selectedItems,
+                    kind: "disable",
+                    agents: { [activeAgentId]: false },
+                    successText: `\u5DF2\u4E3A ${selectedItems.length} \u4E2A\u6280\u80FD\u505C\u7528 ${agentMap.get(activeAgentId)?.displayName ?? activeAgentId}`
+                  });
+                }
               },
               "\u5BF9\u6240\u9009\u505C\u7528\u8BE5 Agent"
             )
@@ -22570,7 +23094,7 @@ function mountSkillsWorkbench() {
           el(
             "span",
             void 0,
-            "\u672C\u5730 Vault \u4E0E\u5171\u4EAB\u6280\u80FD\u76EE\u5F55\u4E2D\u5C1A\u672A\u53D1\u73B0\u53EF\u7BA1\u7406\u7684\u6280\u80FD\uFF1B\u82E5\u4E0B\u65B9 Plugin Skills \u5B58\u5728\u5185\u7F6E\u6280\u80FD\uFF0C\u53EF\u53EA\u8BFB\u67E5\u770B\u3002"
+            "\u672C\u5730 Vault \u4E0E\u5171\u4EAB\u6280\u80FD\u76EE\u5F55\u4E2D\u5C1A\u672A\u53D1\u73B0\u53EF\u7BA1\u7406\u7684\u6280\u80FD\uFF1BPlugin \u9644\u5E26\u53EA\u8BFB\u6280\u80FD\u8BF7\u5728\u300CPlugin \u4E0E\u5BA1\u8BA1\u300D\u9875\u7B7E\u67E5\u770B\u3002"
           ),
           el(
             "button",
@@ -22588,8 +23112,17 @@ function mountSkillsWorkbench() {
           el(
             "strong",
             void 0,
-            onlyPluginsMatched ? "\u53D7\u7BA1\u6280\u80FD\u65E0\u5339\u914D\uFF0C\u8BF7\u67E5\u770B\u4E0B\u65B9 Plugin \u53EA\u8BFB\u533A\u5339\u914D\u9879" : `\u672A\u627E\u5230\u7B26\u5408\u201C${filters.query.trim() || "\u5F53\u524D\u7B5B\u9009\u6761\u4EF6"}\u201D\u7684\u6280\u80FD`
+            onlyPluginsMatched ? "\u53D7\u7BA1\u6280\u80FD\u65E0\u5339\u914D\uFF0C\u4F46\u5728\u300CPlugin \u4E0E\u5BA1\u8BA1\u300D\u9875\u7B7E\u4E2D\u6709\u5339\u914D\u9879" : `\u672A\u627E\u5230\u7B26\u5408\u201C${filters.query.trim() || "\u5F53\u524D\u7B5B\u9009\u6761\u4EF6"}\u201D\u7684\u6280\u80FD`
           ),
+          onlyPluginsMatched ? el(
+            "button",
+            {
+              type: "button",
+              className: "sm-btn sm-btn-primary",
+              onClick: () => switchTab("plugin-audit")
+            },
+            "\u524D\u5F80\u300CPlugin \u4E0E\u5BA1\u8BA1\u300D\u67E5\u770B"
+          ) : null,
           el(
             "button",
             { type: "button", className: "sm-btn", onClick: clearFilters },
@@ -22601,15 +23134,48 @@ function mountSkillsWorkbench() {
       managedSection.appendChild(
         el(
           "div",
-          { className: "sm-list" },
-          ...filteredManaged.map((item) => renderManagedSkillCard(item, agentMap))
+          { className: "sm-group-list" },
+          ...managedPagination.visibleGroups.map((group) => {
+            const isCollapsed = collapsedManagedGroups.has(group.groupKey);
+            return el(
+              "div",
+              { className: "sm-group-card", "data-group-key": group.groupKey },
+              renderGroupHeader(group, collapsedManagedGroups),
+              !isCollapsed ? el(
+                "div",
+                { className: "sm-group-body sm-list" },
+                ...group.items.map((item) => renderManagedSkillCard(item, agentMap))
+              ) : null
+            );
+          })
         )
       );
+      const managedPager = renderPaginationBar(
+        managedPagination,
+        (nextPage) => {
+          managedPage = nextPage;
+          renderInstalledSectionsOnly();
+        },
+        () => {
+          managedShowAll = !managedShowAll;
+          managedPage = 1;
+          renderInstalledSectionsOnly();
+        }
+      );
+      if (managedPager) {
+        managedSection.appendChild(managedPager);
+      }
     }
     nodes.push(managedSection);
     if (filteredAdoptable.length > 0) {
       const adoptableOnly = filteredAdoptable.filter((i) => i.disposition === "adoptable");
       const selectedAdoptItems = adoptableOnly.filter((i) => selectedAdoptKeys.has(i.rowKey));
+      const adoptPagination = paginateGroupedSkills(filteredAdoptable, {
+        page: adoptPage,
+        pageSize: DEFAULT_SKILLS_PAGE_SIZE,
+        showAll: adoptShowAll
+      });
+      adoptPage = adoptPagination.currentPage;
       const adoptSection = el("section", { className: "sm-section" });
       adoptSection.appendChild(
         el(
@@ -22623,6 +23189,19 @@ function mountSkillsWorkbench() {
           el(
             "div",
             { className: "sm-header-actions" },
+            adoptPagination.totalItems > adoptPagination.pageSize ? el(
+              "button",
+              {
+                type: "button",
+                className: "sm-btn sm-btn-sm",
+                onClick: () => {
+                  adoptShowAll = !adoptShowAll;
+                  adoptPage = 1;
+                  renderInstalledSectionsOnly();
+                }
+              },
+              adoptShowAll ? "\u6062\u590D\u5206\u9875" : `\u5C55\u5F00\u5168\u90E8 (${adoptPagination.totalItems})`
+            ) : null,
             adoptableOnly.length > 0 ? el(
               "button",
               {
@@ -22641,127 +23220,102 @@ function mountSkillsWorkbench() {
       adoptSection.appendChild(
         el(
           "div",
-          { className: "sm-list" },
-          ...filteredAdoptable.map((item) => {
-            const isConflict = item.disposition === "conflict";
+          { className: "sm-group-list" },
+          ...adoptPagination.visibleGroups.map((group) => {
+            const isCollapsed = collapsedAdoptGroups.has(group.groupKey);
             return el(
-              "article",
-              { className: "sm-skill-card" },
-              el(
+              "div",
+              { className: "sm-group-card", "data-group-key": group.groupKey },
+              renderGroupHeader(group, collapsedAdoptGroups),
+              !isCollapsed ? el(
                 "div",
-                { className: "sm-skill-top" },
-                el(
-                  "div",
-                  { className: "sm-skill-left" },
-                  !isConflict ? el("input", {
-                    type: "checkbox",
-                    checked: selectedAdoptKeys.has(item.rowKey),
-                    onChange: (e) => {
-                      if (e.target.checked) {
-                        selectedAdoptKeys.add(item.rowKey);
-                      } else {
-                        selectedAdoptKeys.delete(item.rowKey);
-                      }
-                      renderInstalledSectionsOnly();
-                    }
-                  }) : null,
-                  el(
-                    "div",
-                    { className: "sm-skill-main" },
+                { className: "sm-group-body sm-list" },
+                ...group.items.map((item) => {
+                  const isConflict = item.disposition === "conflict";
+                  return el(
+                    "article",
+                    { className: "sm-skill-card" },
                     el(
                       "div",
-                      { className: "sm-skill-name-line" },
-                      el("span", { className: "sm-skill-name" }, item.name),
-                      el("span", { className: "sm-skill-id" }, item.id),
+                      { className: "sm-skill-top" },
                       el(
-                        "span",
-                        { className: `sm-badge ${isConflict ? "sm-badge-danger" : "sm-badge-primary"}` },
-                        isConflict ? `\u5185\u5BB9\u51B2\u7A81 (${item.conflictCount} \u4EFD)` : "\u5F85\u7EB3\u7BA1"
+                        "div",
+                        { className: "sm-skill-left" },
+                        !isConflict ? el("input", {
+                          type: "checkbox",
+                          checked: selectedAdoptKeys.has(item.rowKey),
+                          onChange: (e) => {
+                            if (e.target.checked) {
+                              selectedAdoptKeys.add(item.rowKey);
+                            } else {
+                              selectedAdoptKeys.delete(item.rowKey);
+                            }
+                            renderInstalledSectionsOnly();
+                          }
+                        }) : null,
+                        el(
+                          "div",
+                          { className: "sm-skill-main" },
+                          el(
+                            "div",
+                            { className: "sm-skill-name-line" },
+                            el("span", { className: "sm-skill-name" }, item.name),
+                            el("span", { className: "sm-skill-id" }, item.id),
+                            el(
+                              "span",
+                              {
+                                className: `sm-badge ${isConflict ? "sm-badge-danger" : "sm-badge-primary"}`
+                              },
+                              isConflict ? `\u5185\u5BB9\u51B2\u7A81 (${item.conflictCount} \u4EFD)` : "\u5F85\u7EB3\u7BA1"
+                            ),
+                            el(
+                              "span",
+                              { className: "sm-badge" },
+                              item.scope === "workspace" ? "Workspace" : "User"
+                            )
+                          ),
+                          el(
+                            "p",
+                            { className: "sm-skill-desc" },
+                            item.description || `\u6765\u6E90\u8DEF\u5F84\uFF1A${item.originPath}`
+                          )
+                        )
                       ),
-                      el("span", { className: "sm-badge" }, item.scope === "workspace" ? "Workspace" : "User")
-                    ),
-                    el(
-                      "p",
-                      { className: "sm-skill-desc" },
-                      item.description || `\u6765\u6E90\u8DEF\u5F84\uFF1A${item.originPath}`
+                      !isConflict ? el(
+                        "button",
+                        {
+                          type: "button",
+                          className: "sm-btn sm-btn-sm",
+                          disabled: adoptBusy,
+                          onClick: () => void runBatchAdopt([item])
+                        },
+                        "\u7EB3\u7BA1"
+                      ) : null
                     )
-                  )
-                ),
-                !isConflict ? el(
-                  "button",
-                  {
-                    type: "button",
-                    className: "sm-btn sm-btn-sm",
-                    disabled: adoptBusy,
-                    onClick: () => void runBatchAdopt([item])
-                  },
-                  "\u7EB3\u7BA1"
-                ) : null
-              )
+                  );
+                })
+              ) : null
             );
           })
         )
       );
+      const adoptPager = renderPaginationBar(
+        adoptPagination,
+        (nextPage) => {
+          adoptPage = nextPage;
+          renderInstalledSectionsOnly();
+        },
+        () => {
+          adoptShowAll = !adoptShowAll;
+          adoptPage = 1;
+          renderInstalledSectionsOnly();
+        }
+      );
+      if (adoptPager) {
+        adoptSection.appendChild(adoptPager);
+      }
       nodes.push(adoptSection);
     }
-    const pluginSection = el("section", { className: "sm-section", "data-section": "plugin-readonly" });
-    pluginSection.appendChild(
-      el(
-        "div",
-        { className: "sm-section-header" },
-        el(
-          "h2",
-          { className: "sm-section-title" },
-          `Plugin Skills \u53EA\u8BFB (${filteredPlugins.length} / ${snap.pluginSkills.length})`
-        )
-      )
-    );
-    pluginSection.appendChild(
-      el(
-        "div",
-        { className: "sm-banner sm-banner-readonly" },
-        el(
-          "span",
-          void 0,
-          "Plugin Skills \u53EA\u8BFB\u533A\uFF1A\u4EE5\u4E0B\u6280\u80FD\u7531\u5BBF\u4E3B\u6216 Agent \u63D2\u4EF6\u81EA\u5E26\u5E76\u6258\u7BA1\u3002\u4E3A\u907F\u514D\u7834\u574F\u63D2\u4EF6\u5B8C\u6574\u6027\u4E0E\u66F4\u65B0\u6821\u9A8C\uFF0C\u6B64\u5904\u4E0D\u652F\u6301\u542F\u7528/\u505C\u7528\u5F00\u5173\u3001\u7F16\u8F91\u3001\u5220\u9664\u6216\u7EB3\u7BA1\u3002"
-        )
-      )
-    );
-    if (snap.pluginScanError) {
-      pluginSection.appendChild(
-        el(
-          "div",
-          { className: "sm-banner sm-banner-error" },
-          el("span", void 0, `Plugin \u53EA\u8BFB\u6280\u80FD\u626B\u63CF\u5931\u8D25\uFF1A${snap.pluginScanError}`),
-          el(
-            "button",
-            { type: "button", className: "sm-btn sm-btn-sm", onClick: () => void rescanPlugins() },
-            "\u91CD\u8BD5\u52A0\u8F7D\u63D2\u4EF6\u6280\u80FD"
-          )
-        )
-      );
-    } else if (snap.pluginSkills.length === 0) {
-      pluginSection.appendChild(
-        el("div", { className: "sm-empty" }, el("span", void 0, "\u672A\u68C0\u6D4B\u5230\u5BBF\u4E3B\u6216 Agent \u63D2\u4EF6\u5185\u7F6E\u6280\u80FD"))
-      );
-    } else if (filteredPlugins.length === 0) {
-      pluginSection.appendChild(
-        el(
-          "div",
-          { className: "sm-empty" },
-          el("span", void 0, `Plugin \u53EA\u8BFB\u533A\u65E0\u7B26\u5408\u201C${filters.query.trim()}\u201D\u7684\u5339\u914D\u9879`)
-        )
-      );
-    } else {
-      pluginSection.appendChild(
-        el(
-          "div",
-          { className: "sm-list" },
-          ...filteredPlugins.map((skill) => createPluginSkillCard(skill, agentMap, showToast))
-        )
-      );
-    }
-    nodes.push(pluginSection);
     replaceContent(container, ...nodes);
   };
   const renderActiveTab = () => {
@@ -22793,6 +23347,16 @@ function mountSkillsWorkbench() {
         pluginScanError: snapshot?.pluginScanError ?? null,
         agentMap: getAgentMap(),
         onRescanPlugins: rescanPlugins,
+        onAfterMutate: () => loadSnapshot(true),
+        onNavigateToSkill: (skillId) => {
+          filters = { ...DEFAULT_WORKBENCH_FILTERS, query: skillId };
+          managedPage = 1;
+          adoptPage = 1;
+          if (searchInputRef) {
+            searchInputRef.value = skillId;
+          }
+          switchTab("installed");
+        },
         onToast: showToast
       });
     }

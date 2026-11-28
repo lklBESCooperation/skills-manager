@@ -5,6 +5,7 @@ import type { AgentRegistrySummaryItem, WorkspaceContextSummary } from '../contr
 import { bridgeClient, formatBridgeError } from './bridge-client'
 import { copyTextSafe, el, replaceContent } from './dom-helpers'
 import { filterPluginSkills, formatPluginActivationLabel } from './filter-model'
+import { getAuditFindingAction } from './workbench-view-model'
 
 export function createPluginSkillCard(
   skill: PluginSkillRecord,
@@ -119,6 +120,8 @@ export type PluginAuditTabController = {
       pluginScanError: string | null
       agentMap: ReadonlyMap<string, AgentRegistrySummaryItem>
       onRescanPlugins: () => Promise<void>
+      onAfterMutate?: () => Promise<void>
+      onNavigateToSkill?: (skillId: string) => void
       onToast: (message: string) => void
     }
   ): void
@@ -138,30 +141,69 @@ function severityBadgeClass(severity: SkillAuditFinding['severity']): string {
 export function createPluginAuditTabController(): PluginAuditTabController {
   let auditScope: SkillPackScope = 'user'
   let auditLoading = false
+  let fixingKey: string | null = null
   let auditError: string | null = null
   let auditReport: SkillAuditReport | null = null
   let pluginFilterQuery = ''
   let currentContainer: HTMLElement | null = null
   let lastCtx: Parameters<PluginAuditTabController['render']>[1] | null = null
 
+  const rerender = (): void => {
+    if (currentContainer && lastCtx) {
+      controller.render(currentContainer, lastCtx)
+    }
+  }
+
   const runAudit = async (): Promise<void> => {
-    if (auditLoading) {
+    if (auditLoading || fixingKey !== null) {
       return
     }
     auditLoading = true
     auditError = null
-    if (currentContainer && lastCtx) {
-      controller.render(currentContainer, lastCtx)
-    }
+    rerender()
     try {
       auditReport = await bridgeClient.runAudit(auditScope)
     } catch (error) {
       auditError = formatBridgeError(error)
     } finally {
       auditLoading = false
-      if (currentContainer && lastCtx) {
-        controller.render(currentContainer, lastCtx)
+      rerender()
+    }
+  }
+
+  const runFixAudit = async (input: {
+    key: string
+    kinds?: ('orphan-symlink' | 'readonly-plugin-exposure')[]
+    paths?: string[]
+  }): Promise<void> => {
+    if (auditLoading || fixingKey !== null) {
+      return
+    }
+    fixingKey = input.key
+    auditError = null
+    rerender()
+    try {
+      const res = await bridgeClient.fixAudit({
+        scope: auditScope,
+        ...(input.kinds ? { kinds: input.kinds } : {}),
+        ...(input.paths ? { paths: input.paths } : {})
+      })
+      auditReport = res.report
+      if (res.fixedPaths.length > 0) {
+        lastCtx?.onToast(
+          `已自动清理 ${res.fixedPaths.length} 项${res.skipped.length > 0 ? `，跳过 ${res.skipped.length} 项` : ''}`
+        )
+        await lastCtx?.onAfterMutate?.()
+      } else if (res.skipped.length > 0) {
+        lastCtx?.onToast(`未执行自动清理：${res.skipped.map((s) => s.reason).join('；')}`)
+      } else {
+        lastCtx?.onToast('未发现可自动清理的项目')
       }
+    } catch (error) {
+      auditError = formatBridgeError(error)
+    } finally {
+      fixingKey = null
+      rerender()
     }
   }
 
@@ -273,6 +315,30 @@ export function createPluginAuditTabController(): PluginAuditTabController {
             el('div', { className: 'sm-kpi' }, el('span', { className: 'sm-kpi-val' }, s.readonlyPluginExposures), el('span', { className: 'sm-kpi-label' }, '只读目录暴露'))
           )
         )
+        const fixableCount = auditReport.findings.filter((f) => f.fixable).length
+        if (fixableCount > 0) {
+          auditSection.appendChild(
+            el(
+              'div',
+              { className: 'sm-bulk-bar' },
+              el(
+                'span',
+                { className: 'sm-subtitle' },
+                `检测到 ${fixableCount} 条可一键安全清理的异常链接（断链或只读插件暴露）。`
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sm-btn sm-btn-primary sm-btn-sm',
+                  disabled: auditLoading || fixingKey !== null,
+                  onClick: () => void runFixAudit({ key: '__all__' })
+                },
+                fixingKey === '__all__' ? '正在清理…' : `一键清理全部可修复项 (${fixableCount})`
+              )
+            )
+          )
+        }
         if (auditReport.findings.length === 0) {
           auditSection.appendChild(
             el(
@@ -286,8 +352,12 @@ export function createPluginAuditTabController(): PluginAuditTabController {
             el(
               'div',
               { className: 'sm-list' },
-              ...auditReport.findings.map((finding) =>
-                el(
+              ...auditReport.findings.map((finding) => {
+                const action = getAuditFindingAction(finding)
+                const isFixingThis = fixingKey === finding.path || fixingKey === '__all__'
+                const disableActions = auditLoading || fixingKey !== null
+
+                return el(
                   'div',
                   { className: 'sm-skill-card' },
                   el(
@@ -298,10 +368,93 @@ export function createPluginAuditTabController(): PluginAuditTabController {
                     el('strong', undefined, finding.skillId),
                     finding.agent ? el('span', { className: 'sm-badge' }, finding.agent) : null
                   ),
-                  el('p', { className: 'sm-skill-desc' }, finding.message),
-                  el('span', { className: 'sm-skill-id' }, finding.path)
+                  el('p', { className: 'sm-skill-desc is-expanded' }, finding.message),
+                  el(
+                    'span',
+                    { className: 'sm-skill-id', title: finding.path },
+                    finding.targetPath ? `${finding.path} → ${finding.targetPath}` : finding.path
+                  ),
+                  finding.actionHint
+                    ? el('p', { className: 'sm-audit-hint' }, `建议操作：${finding.actionHint}`)
+                    : null,
+                  finding.suggestedCommand
+                    ? el(
+                        'div',
+                        { className: 'sm-audit-cmd-row' },
+                        el('code', { className: 'sm-code sm-audit-cmd' }, finding.suggestedCommand),
+                        el(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'sm-btn sm-btn-sm',
+                            onClick: () => {
+                              void copyTextSafe(finding.suggestedCommand!).then((ok) =>
+                                ctx.onToast(ok ? '已复制建议命令' : '复制失败')
+                              )
+                            }
+                          },
+                          '复制命令'
+                        )
+                      )
+                    : null,
+                  el(
+                    'div',
+                    { className: 'sm-audit-actions' },
+                    action?.type === 'fix' &&
+                      (finding.kind === 'orphan-symlink' ||
+                        finding.kind === 'readonly-plugin-exposure')
+                      ? el(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'sm-btn sm-btn-primary sm-btn-sm',
+                            disabled: disableActions,
+                            onClick: () =>
+                              void runFixAudit({
+                                key: finding.path,
+                                kinds: [finding.kind as 'orphan-symlink' | 'readonly-plugin-exposure'],
+                                paths: [finding.path]
+                              })
+                          },
+                          isFixingThis ? '修复中…' : action.label
+                        )
+                      : action && ctx.onNavigateToSkill
+                        ? el(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'sm-btn sm-btn-primary sm-btn-sm',
+                              onClick: () => ctx.onNavigateToSkill?.(finding.skillId)
+                            },
+                            action.label
+                          )
+                        : null,
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'sm-btn sm-btn-sm',
+                        onClick: () => {
+                          void copyTextSafe(finding.path).then((ok) =>
+                            ctx.onToast(ok ? '已复制路径' : '复制失败')
+                          )
+                        }
+                      },
+                      '复制路径'
+                    ),
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'sm-btn sm-btn-sm',
+                        disabled: disableActions,
+                        onClick: () => void runAudit()
+                      },
+                      '刷新重扫'
+                    )
+                  )
                 )
-              )
+              })
             )
           )
         }
