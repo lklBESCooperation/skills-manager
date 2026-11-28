@@ -20599,6 +20599,179 @@ function summarizeSkillMarkdown(markdown) {
 import { lstat as lstat3, readdir, readlink as readlink2, realpath as realpath3, stat as stat2 } from "node:fs/promises";
 import { join as join7 } from "node:path";
 
+// src/contracts/audit-command-builder.ts
+var WIN_DRIVE_PATH_RE = /^([A-Za-z]):(?:[\\/](.*))?$/;
+var WSL_UNC_PATH_RE = /^\\\\(?:wsl\$|wsl\.localhost)\\[^\\]+(?:\\(.*))?$/i;
+function isWindowsHostPlatform(hostPlatform) {
+  return hostPlatform === "win32";
+}
+function resolveDefaultAuditTerminal(hostPlatform) {
+  return isWindowsHostPlatform(hostPlatform) ? "powershell" : "posix";
+}
+function convertAuditPathForTerminal(rawPath, terminal) {
+  if (!rawPath) {
+    return rawPath;
+  }
+  if (terminal === "wsl" || terminal === "gitbash") {
+    const driveMatch = WIN_DRIVE_PATH_RE.exec(rawPath);
+    if (driveMatch) {
+      const drive = driveMatch[1].toLowerCase();
+      const rest = (driveMatch[2] ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+      const prefix = terminal === "wsl" ? `/mnt/${drive}` : `/${drive}`;
+      return rest ? `${prefix}/${rest}` : prefix;
+    }
+    if (terminal === "wsl") {
+      const wslMatch = WSL_UNC_PATH_RE.exec(rawPath);
+      if (wslMatch) {
+        const rest = (wslMatch[1] ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+        return rest ? `/${rest}` : "/";
+      }
+    }
+    if (!rawPath.startsWith("/")) {
+      return rawPath.replace(/\\/g, "/");
+    }
+    return rawPath;
+  }
+  if (terminal === "powershell" || terminal === "cmd") {
+    if (WIN_DRIVE_PATH_RE.test(rawPath) || rawPath.startsWith("\\\\")) {
+      return rawPath.replace(/\//g, "\\");
+    }
+    if (terminal === "cmd" && !rawPath.includes("://")) {
+      return rawPath.replace(/\//g, "\\");
+    }
+    return rawPath;
+  }
+  return rawPath;
+}
+function quoteAuditShellArg(value, terminal) {
+  const safeLine = value.replace(/[\r\n]/g, " ");
+  if (terminal === "powershell") {
+    return `'${safeLine.replace(/'/g, "''")}'`;
+  }
+  if (terminal === "cmd") {
+    return `"${safeLine.replace(/"/g, '\\"')}"`;
+  }
+  return `'${safeLine.replace(/'/g, `'\\''`)}'`;
+}
+function getParentDirectory(rawPath) {
+  const trimmed = rawPath.replace(/[\\/]+$/, "");
+  const lastSlash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (lastSlash < 0) {
+    return ".";
+  }
+  if (lastSlash === 0) {
+    return trimmed[0] === "\\" ? "\\" : "/";
+  }
+  if (lastSlash === 2 && /^[A-Za-z]:[\\/]/.test(trimmed)) {
+    return trimmed.slice(0, 3);
+  }
+  return trimmed.slice(0, lastSlash);
+}
+function resolveFindingPaths(finding) {
+  if (finding.paths && finding.paths.length > 0) {
+    return finding.paths.filter((item) => item.trim().length > 0);
+  }
+  return finding.path && finding.path.trim().length > 0 ? [finding.path] : [];
+}
+function formatArg(rawPath, terminal) {
+  return quoteAuditShellArg(convertAuditPathForTerminal(rawPath, terminal), terminal);
+}
+function buildRemoveCommand(targetPath, recursive2, terminal) {
+  const arg = formatArg(targetPath, terminal);
+  if (terminal === "powershell") {
+    return recursive2 ? `Remove-Item -LiteralPath ${arg} -Recurse -Force -ErrorAction SilentlyContinue` : `Remove-Item -LiteralPath ${arg} -Force -ErrorAction SilentlyContinue`;
+  }
+  if (terminal === "cmd") {
+    return recursive2 ? `rmdir /s /q ${arg}` : `del /f /q ${arg} 2>nul || rmdir /q ${arg}`;
+  }
+  return recursive2 ? `rm -rf ${arg}` : `rm -f ${arg}`;
+}
+function buildMigrateCommand(sourcePath, destinationPath, terminal) {
+  const destParent = getParentDirectory(destinationPath);
+  const parentArg = formatArg(destParent, terminal);
+  const srcArg = formatArg(sourcePath, terminal);
+  const destArg = formatArg(destinationPath, terminal);
+  if (terminal === "powershell") {
+    return `New-Item -ItemType Directory -Force -Path ${parentArg} | Out-Null; Move-Item -LiteralPath ${srcArg} -Destination ${destArg}`;
+  }
+  if (terminal === "cmd") {
+    return `(if not exist ${parentArg} mkdir ${parentArg}) && move ${srcArg} ${destArg}`;
+  }
+  return `mkdir -p ${parentArg} && mv ${srcArg} ${destArg}`;
+}
+function buildInspectCommand(paths, terminal) {
+  const args = paths.map((item) => formatArg(item, terminal));
+  if (terminal === "powershell") {
+    return `Get-Item -LiteralPath ${args.join(", ")}`;
+  }
+  if (terminal === "cmd") {
+    return `dir ${args.join(" ")}`;
+  }
+  return `ls -ld ${args.join(" ")}`;
+}
+function buildDiffCommand(leftPath, rightPath, terminal) {
+  const leftArg = formatArg(leftPath, terminal);
+  const rightArg = formatArg(rightPath, terminal);
+  if (terminal === "powershell") {
+    return `Compare-Object (Get-ChildItem -Recurse -File -LiteralPath ${leftArg}) (Get-ChildItem -Recurse -File -LiteralPath ${rightArg}) -Property Name, Length`;
+  }
+  if (terminal === "cmd") {
+    return `robocopy ${leftArg} ${rightArg} /L /E /NJH /NJS`;
+  }
+  return `diff -ru ${leftArg} ${rightArg}`;
+}
+function resolveOptions(options) {
+  if (typeof options === "string") {
+    return {
+      terminal: options,
+      includeComments: true,
+      lineEnding: "\n"
+    };
+  }
+  const terminal = options?.terminal ?? resolveDefaultAuditTerminal(options?.hostPlatform);
+  return {
+    terminal,
+    includeComments: options?.includeComments ?? true,
+    lineEnding: options?.lineEnding ?? "\n"
+  };
+}
+function buildAuditFindingCommand(finding, options) {
+  const { terminal } = resolveOptions(options);
+  const paths = resolveFindingPaths(finding);
+  switch (finding.kind) {
+    case "orphan-symlink": {
+      const target = paths[0] ?? finding.path;
+      return target ? buildRemoveCommand(target, false, terminal) : null;
+    }
+    case "readonly-plugin-exposure": {
+      const target = paths[0] ?? finding.path;
+      return target ? buildRemoveCommand(target, finding.fixable !== true, terminal) : null;
+    }
+    case "retired-install-root": {
+      const src = finding.path || paths[0];
+      const dest = finding.targetPath ?? paths[1];
+      if (!src || !dest) {
+        return src ? buildInspectCommand([src], terminal) : null;
+      }
+      return buildMigrateCommand(src, dest, terminal);
+    }
+    case "duplicate-same-digest":
+    case "plugin-name-collision": {
+      return paths.length > 0 ? buildInspectCommand(paths, terminal) : null;
+    }
+    case "digest-conflict":
+    case "copy-drifted":
+    case "copy-outdated": {
+      if (paths.length >= 2) {
+        return buildDiffCommand(paths[0], paths[1], terminal);
+      }
+      return paths.length === 1 ? buildInspectCommand(paths, terminal) : null;
+    }
+    default:
+      return null;
+  }
+}
+
 // src/contracts/skill-path-containment.ts
 var POSIX_SKILL_PATH_SEMANTICS = { caseSensitive: true, sep: "/" };
 var WINDOWS_SKILL_PATH_SEMANTICS = { caseSensitive: false, sep: "\\" };
@@ -21517,9 +21690,6 @@ function adoptableSkillVaultItems(plan) {
 }
 
 // src/audit/skill-audit-service.ts
-function quoteShellArg(value) {
-  return `"${value.replace(/(["\\$`])/g, "\\$1")}"`;
-}
 async function listDirectChildPaths(root) {
   const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
   return entries.filter((entry) => !entry.name.startsWith(".") && !isSkillStagingEntryName(entry.name)).map((entry) => join7(root, entry.name));
@@ -21556,8 +21726,14 @@ function collectScopeAgentRoots(input2) {
   return roots;
 }
 async function auditSkillsHealth(input2) {
-  const semantics = nativeSkillPathSemantics();
+  const hostPlatform = input2.hostPlatform ?? process.platform;
+  const defaultTerminal = resolveDefaultAuditTerminal(hostPlatform);
+  const semantics = nativeSkillPathSemantics(hostPlatform);
   const findings = [];
+  const pushFinding = (finding) => {
+    const suggestedCommand = buildAuditFindingCommand(finding, defaultTerminal);
+    findings.push(suggestedCommand ? { ...finding, suggestedCommand } : finding);
+  };
   const roots = collectScopeAgentRoots(input2);
   const candidatePaths = [];
   const agentByCandidatePath = /* @__PURE__ */ new Map();
@@ -21572,7 +21748,7 @@ async function auditSkillsHealth(input2) {
         const resolved = await stat2(childPath).catch(() => null);
         const rawTarget = await readlink2(childPath).catch(() => void 0);
         if (!resolved) {
-          findings.push({
+          pushFinding({
             kind: "orphan-symlink",
             severity: "warning",
             skillId: childPath.split(/[/\\]/).at(-1) ?? childPath,
@@ -21580,7 +21756,6 @@ async function auditSkillsHealth(input2) {
             ...agent ? { agent } : {},
             ...rawTarget ? { targetPath: rawTarget } : {},
             message: `Broken symlink in agent skill root${rawTarget ? ` (target: ${rawTarget})` : ""}`,
-            suggestedCommand: `rm ${quoteShellArg(childPath)}`,
             actionHint: "\u6E05\u7406\u5931\u6548\u7684\u65AD\u94FE\u7B26\u53F7\u94FE\u63A5\uFF08\u6216\u5728\u5BF9\u5E94\u4F4D\u7F6E\u6062\u590D\u76EE\u6807\u76EE\u5F55\uFF09",
             fixable: true
           });
@@ -21591,7 +21766,7 @@ async function auditSkillsHealth(input2) {
           semantics
         })) {
           const realTarget = await realpath3(childPath).catch(() => rawTarget);
-          findings.push({
+          pushFinding({
             kind: "readonly-plugin-exposure",
             severity: "error",
             skillId: childPath.split(/[/\\]/).at(-1) ?? childPath,
@@ -21599,7 +21774,6 @@ async function auditSkillsHealth(input2) {
             ...agent ? { agent } : {},
             ...realTarget ? { targetPath: realTarget } : {},
             message: "Symlink in writable agent root resolves into a readonly plugin directory",
-            suggestedCommand: `rm ${quoteShellArg(childPath)}`,
             actionHint: "\u79FB\u9664\u6307\u5411\u53EA\u8BFB\u63D2\u4EF6\u76EE\u5F55\u7684\u7B26\u53F7\u94FE\u63A5\uFF0C\u907F\u514D\u8BEF\u4FEE\u6539\u63D2\u4EF6\u5185\u7F6E\u6280\u80FD",
             fixable: true
           });
@@ -21618,14 +21792,16 @@ async function auditSkillsHealth(input2) {
         for (const childPath of children) {
           const skillId = childPath.split(/[/\\]/).at(-1) ?? childPath;
           const canonicalRoot = join7(input2.homeDirectory, ".agents", "skills");
-          findings.push({
+          const targetPath = join7(canonicalRoot, skillId);
+          pushFinding({
             kind: "retired-install-root",
             severity: "info",
             skillId,
             path: childPath,
+            targetPath,
+            paths: [childPath, targetPath],
             agent: descriptor.id,
             message: `Skill resides in retired root for ${descriptor.displayName}; migrate to canonical .agents/skills`,
-            suggestedCommand: `mkdir -p ${quoteShellArg(canonicalRoot)} && mv ${quoteShellArg(childPath)} ${quoteShellArg(join7(canonicalRoot, skillId))}`,
             actionHint: "\u5C06\u8BE5\u6280\u80FD\u8FC1\u79FB\u81F3\u5171\u4EAB\u76EE\u5F55 .agents/skills\uFF0C\u518D\u56DE\u5230\u5DE5\u4F5C\u53F0\u6267\u884C\u7EB3\u7BA1"
           });
         }
@@ -21644,48 +21820,50 @@ async function auditSkillsHealth(input2) {
     const candidateAgent = agentByCandidatePath.get(item.originPath);
     if (item.disposition === "adoptable" && item.mergePaths.length > 0) {
       const copyPaths = [item.originPath, ...item.mergePaths];
-      findings.push({
+      pushFinding({
         kind: "duplicate-same-digest",
         severity: "info",
         skillId: item.id,
         path: item.originPath,
+        paths: copyPaths,
         ...candidateAgent ? { agent: candidateAgent } : {},
         message: `${item.mergePaths.length + 1} identical copies found across agent roots`,
-        suggestedCommand: `ls -ld ${copyPaths.map(quoteShellArg).join(" ")}`,
         actionHint: "\u591A\u4E2A\u76EE\u5F55\u5B58\u5728\u5185\u5BB9\u76F8\u540C\u7684\u526F\u672C\uFF0C\u53EF\u5728\u300C\u5DF2\u5B89\u88C5\u6280\u80FD\u300D\u9875\u7B7E\u6267\u884C\u7EB3\u7BA1\u81EA\u52A8\u5408\u5E76\u4E3A\u94FE\u63A5"
       });
     } else if (item.disposition === "conflict") {
-      const conflictCmd = item.conflicts.length >= 2 ? `diff -ru ${quoteShellArg(item.conflicts[0].path)} ${quoteShellArg(item.conflicts[1].path)}` : `ls -ld ${quoteShellArg(item.originPath)}`;
-      findings.push({
+      const conflictPaths = item.conflicts.length > 0 ? item.conflicts.map((conflict) => conflict.path) : [item.originPath];
+      pushFinding({
         kind: "digest-conflict",
         severity: "error",
         skillId: item.id,
         path: item.originPath,
+        paths: conflictPaths,
         ...candidateAgent ? { agent: candidateAgent } : {},
         message: `${item.conflicts.length} conflicting variants with differing content digests`,
-        suggestedCommand: conflictCmd,
         actionHint: "\u540C\u540D\u6280\u80FD\u5728\u4E0D\u540C\u76EE\u5F55\u5B58\u5728\u5185\u5BB9\u5DEE\u5F02\uFF0C\u8BF7\u5BF9\u6BD4\u540E\u4FDD\u7559\u6240\u9700\u7248\u672C\u5E76\u6E05\u7406\u5176\u4F59\u526F\u672C"
       });
     } else if (item.disposition === "copy-drifted") {
-      findings.push({
+      const vaultSkillPath = join7(input2.vaultRoot, item.id);
+      pushFinding({
         kind: "copy-drifted",
         severity: "warning",
         skillId: item.id,
         path: item.originPath,
+        paths: [vaultSkillPath, item.originPath],
         ...candidateAgent ? { agent: candidateAgent } : {},
         message: "copyMode placement has local edits differing from Vault master",
-        suggestedCommand: `diff -ru ${quoteShellArg(join7(input2.vaultRoot, item.id))} ${quoteShellArg(item.originPath)}`,
         actionHint: "Copy \u6A21\u5F0F\u672C\u5730\u526F\u672C\u4E0E Vault \u4E3B\u7248\u672C\u5B58\u5728\u5DEE\u5F02\uFF0C\u8BF7\u5BF9\u6BD4\u540E\u51B3\u5B9A\u540C\u6B65\u56DE Vault \u6216\u91CD\u7F6E\u526F\u672C"
       });
     } else if (item.disposition === "copy-outdated") {
-      findings.push({
+      const vaultSkillPath = join7(input2.vaultRoot, item.id);
+      pushFinding({
         kind: "copy-outdated",
         severity: "info",
         skillId: item.id,
         path: item.originPath,
+        paths: [vaultSkillPath, item.originPath],
         ...candidateAgent ? { agent: candidateAgent } : {},
         message: "copyMode placement is behind Vault master digest and can be refreshed",
-        suggestedCommand: `diff -ru ${quoteShellArg(join7(input2.vaultRoot, item.id))} ${quoteShellArg(item.originPath)}`,
         actionHint: "Copy \u6A21\u5F0F\u672C\u5730\u526F\u672C\u7248\u672C\u843D\u540E\u4E8E Vault\uFF0C\u53EF\u901A\u8FC7\u91CD\u65B0\u542F\u7528\u6280\u80FD\u5237\u65B0\u540C\u6B65"
       });
     }
@@ -21697,13 +21875,12 @@ async function auditSkillsHealth(input2) {
       semantics
     })) {
       const vaultChildIsSymlink = await lstat3(vaultChild).then((s) => s.isSymbolicLink()).catch(() => false);
-      findings.push({
+      pushFinding({
         kind: "readonly-plugin-exposure",
         severity: "error",
         skillId: vaultChild.split(/[/\\]/).at(-1) ?? vaultChild,
         path: vaultChild,
         message: "Vault entry links or resolves to a readonly plugin directory",
-        suggestedCommand: vaultChildIsSymlink ? `rm ${quoteShellArg(vaultChild)}` : `rm -rf ${quoteShellArg(vaultChild)}`,
         actionHint: "\u79FB\u9664\u6307\u5411\u53EA\u8BFB\u63D2\u4EF6\u76EE\u5F55\u7684\u94FE\u63A5\u6216\u526F\u672C\uFF0C\u907F\u514D\u8BEF\u4FEE\u6539\u63D2\u4EF6\u5185\u7F6E\u6280\u80FD",
         ...vaultChildIsSymlink ? { fixable: true } : {}
       });
@@ -21712,20 +21889,21 @@ async function auditSkillsHealth(input2) {
   const pluginSkills = input2.pluginSkills ?? [];
   for (const pluginSkill of pluginSkills) {
     if (vaultIds.has(pluginSkill.id)) {
-      findings.push({
+      pushFinding({
         kind: "plugin-name-collision",
         severity: "warning",
         skillId: pluginSkill.id,
         path: pluginSkill.skillDirectoryPath,
+        paths: [join7(input2.vaultRoot, pluginSkill.id), pluginSkill.skillDirectoryPath],
         ...pluginSkill.agent ? { agent: pluginSkill.agent } : {},
         message: `Managed skill '${pluginSkill.id}' shares name with readonly plugin skill '${pluginSkill.pluginName}'`,
-        suggestedCommand: `ls -ld ${quoteShellArg(join7(input2.vaultRoot, pluginSkill.id))} ${quoteShellArg(pluginSkill.skillDirectoryPath)}`,
         actionHint: "\u53D7\u7BA1\u6280\u80FD\u4E0E\u53EA\u8BFB\u63D2\u4EF6\u5185\u7F6E\u6280\u80FD\u540C\u540D\uFF0C\u5EFA\u8BAE\u505C\u7528\u6216\u91CD\u547D\u540D\u53D7\u7BA1\u526F\u672C\u4EE5\u907F\u514D\u8986\u76D6\u51B2\u7A81"
       });
     }
   }
   return {
     auditedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    hostPlatform,
     findings,
     summary: {
       totalFindings: findings.length,
@@ -24160,6 +24338,9 @@ var SkillsWorkerService = class {
   options;
   fileIO = createLocalSkillEnablementFileIO();
   coordinator;
+  getHostPlatform() {
+    return this.options.hostPlatform ?? process.platform;
+  }
   async resolveActiveWorkspace() {
     const context = await this.options.hostBridge.readWorkspaceContext().catch(() => null);
     const workspaceId = context?.workspaceId ?? null;
@@ -24490,6 +24671,7 @@ var SkillsWorkerService = class {
     ]);
     const enabledIds = /* @__PURE__ */ new Set([...detectedIds, ...explicitlyEnabledAgents]);
     return {
+      hostPlatform: this.getHostPlatform(),
       activeWorkspace: {
         workspaceId: activeWorkspace.workspaceId,
         workspaceName: activeWorkspace.workspaceName,
@@ -24515,6 +24697,7 @@ var SkillsWorkerService = class {
       includeAdoptable: true
     });
     return {
+      hostPlatform: this.getHostPlatform(),
       activeWorkspace: {
         workspaceId: activeWorkspace.workspaceId,
         workspaceName: activeWorkspace.workspaceName,
@@ -25073,7 +25256,8 @@ var SkillsWorkerService = class {
       vaultRoot,
       vaultIndex,
       pluginSkills,
-      readonlyRoots
+      readonlyRoots,
+      hostPlatform: this.getHostPlatform()
     });
   }
   async fixAuditFindings(input2 = {}) {

@@ -70,6 +70,7 @@ describe('auditSkillsHealth (read-only diagnostics)', () => {
       ]
     })
 
+    expect(report.hostPlatform).toBe(process.platform)
     expect(report.summary.orphanSymlinks).toBe(1)
     expect(report.summary.duplicates).toBe(1)
     expect(report.summary.conflicts).toBe(1)
@@ -88,7 +89,47 @@ describe('auditSkillsHealth (read-only diagnostics)', () => {
     const orphan = report.findings.find((f) => f.kind === 'orphan-symlink')
     expect(orphan?.suggestedCommand).toContain('rm ')
     expect(orphan?.suggestedCommand).toContain('broken-skill')
+
+    const retired = report.findings.find((f) => f.kind === 'retired-install-root')
+    expect(retired?.targetPath).toBe(join(home, '.agents', 'skills', 'legacy-skill'))
+    expect(retired?.paths).toEqual([
+      join(home, '.gemini', 'skills', 'legacy-skill'),
+      join(home, '.agents', 'skills', 'legacy-skill')
+    ])
+
+    const duplicate = report.findings.find((f) => f.kind === 'duplicate-same-digest')
+    expect(duplicate?.paths).toHaveLength(2)
+
+    const conflict = report.findings.find((f) => f.kind === 'digest-conflict')
+    expect(conflict?.paths).toHaveLength(2)
+
+    const collision = report.findings.find((f) => f.kind === 'plugin-name-collision')
+    expect(collision?.paths).toEqual([
+      join(vaultRoot, 'commit-helper'),
+      join(home, '.claude', 'plugins', 'cache', 'git', 'skills', 'commit-helper')
+    ])
+
     expect(report).toStrictEqual(JSON.parse(JSON.stringify(report)))
+  })
+
+  it('respects explicit hostPlatform in auditSkillsHealth and emits platform-matched commands', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'orca-audit-win-'))
+    roots.push(root)
+    const home = join(root, 'home')
+    const vaultRoot = join(home, '.pmstudio', 'skills')
+    await mkdir(vaultRoot, { recursive: true })
+    await mkdir(join(home, '.claude', 'skills'), { recursive: true })
+    await symlink(join(home, 'missing'), join(home, '.claude', 'skills', 'broken-win'), 'dir')
+
+    const winReport = await auditSkillsHealth({
+      scope: 'global',
+      homeDirectory: home,
+      vaultRoot,
+      hostPlatform: 'win32'
+    })
+    expect(winReport.hostPlatform).toBe('win32')
+    const winOrphan = winReport.findings.find((f) => f.kind === 'orphan-symlink')
+    expect(winOrphan?.suggestedCommand).toContain('Remove-Item -LiteralPath')
   })
 
   it('omits undefined agent property for .agents/skills findings so IPC JSON serialization passes', async () => {

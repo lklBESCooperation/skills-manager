@@ -1,4 +1,7 @@
+import type { HostPlatform } from './audit-command-builder'
 import type { TuiAgent } from './tui-agent'
+
+export * from './audit-command-builder'
 
 export type SkillAuditFindingKind =
   | 'orphan-symlink'
@@ -17,6 +20,7 @@ export type SkillAuditFinding = {
   severity: SkillAuditSeverity
   skillId: string
   path: string
+  paths?: string[]
   agent?: TuiAgent
   targetPath?: string
   message: string
@@ -41,6 +45,7 @@ export type SkillAuditSummary = {
 
 export type SkillAuditReport = {
   readonly auditedAt: string
+  readonly hostPlatform: HostPlatform
   readonly findings: SkillAuditFinding[]
   readonly summary: SkillAuditSummary
 }

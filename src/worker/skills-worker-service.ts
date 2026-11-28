@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { AGENT_SKILL_DESCRIPTORS } from '../contracts/agent-skill-registry'
+import type { HostPlatform } from '../contracts/audit-command-builder'
 import type { PluginSkillRecord } from '../contracts/plugin-skill-contract'
 import type { SkillAuditReport } from '../contracts/skill-audit-contract'
 import {
@@ -125,6 +126,7 @@ export type SkillsWorkerServiceOptions = {
   homeDirectory: string
   pluginRoot?: string
   etcCodexSkillsRoot?: string
+  hostPlatform?: HostPlatform
   hostBridge: WorkerHostBridge
   batchCoordinator?: BatchCoordinator
 }
@@ -489,6 +491,10 @@ export class SkillsWorkerService {
 
   constructor(private readonly options: SkillsWorkerServiceOptions) {
     this.coordinator = options.batchCoordinator ?? new BatchCoordinator()
+  }
+
+  private getHostPlatform(): HostPlatform {
+    return this.options.hostPlatform ?? process.platform
   }
 
   async resolveActiveWorkspace(): Promise<ResolvedLocalWorkspace> {
@@ -899,6 +905,7 @@ export class SkillsWorkerService {
     const enabledIds = new Set<AgentId>([...detectedIds, ...explicitlyEnabledAgents])
 
     return {
+      hostPlatform: this.getHostPlatform(),
       activeWorkspace: {
         workspaceId: activeWorkspace.workspaceId,
         workspaceName: activeWorkspace.workspaceName,
@@ -926,6 +933,7 @@ export class SkillsWorkerService {
     })
 
     return {
+      hostPlatform: this.getHostPlatform(),
       activeWorkspace: {
         workspaceId: activeWorkspace.workspaceId,
         workspaceName: activeWorkspace.workspaceName,
@@ -1598,7 +1606,8 @@ export class SkillsWorkerService {
       vaultRoot,
       vaultIndex,
       pluginSkills,
-      readonlyRoots
+      readonlyRoots,
+      hostPlatform: this.getHostPlatform()
     })
   }
 

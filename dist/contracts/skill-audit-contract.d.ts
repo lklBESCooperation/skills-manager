@@ -1,4 +1,6 @@
+import type { HostPlatform } from './audit-command-builder';
 import type { TuiAgent } from './tui-agent';
+export * from './audit-command-builder';
 export type SkillAuditFindingKind = 'orphan-symlink' | 'duplicate-same-digest' | 'digest-conflict' | 'copy-drifted' | 'copy-outdated' | 'retired-install-root' | 'readonly-plugin-exposure' | 'plugin-name-collision';
 export type SkillAuditSeverity = 'info' | 'warning' | 'error';
 export type SkillAuditFinding = {
@@ -6,6 +8,7 @@ export type SkillAuditFinding = {
     severity: SkillAuditSeverity;
     skillId: string;
     path: string;
+    paths?: string[];
     agent?: TuiAgent;
     targetPath?: string;
     message: string;
@@ -28,6 +31,7 @@ export type SkillAuditSummary = {
 };
 export type SkillAuditReport = {
     readonly auditedAt: string;
+    readonly hostPlatform: HostPlatform;
     readonly findings: SkillAuditFinding[];
     readonly summary: SkillAuditSummary;
 };
