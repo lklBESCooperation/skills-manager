@@ -37,15 +37,6 @@
         },
         "layout": "full-page"
       }
-    ],
-    "panels": [
-      {
-        "id": "skills-quick-toggle",
-        "title": "Skills Quick Toggle",
-        "icon": "layers",
-        "entry": "ui/skills-panel.html",
-        "ui": "html"
-      }
     ]
   }
 }
