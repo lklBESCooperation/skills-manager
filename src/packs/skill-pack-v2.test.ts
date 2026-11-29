@@ -130,7 +130,7 @@ describe('Pack v2, dynamic SkillPackService apply, undo ring, export/import & ma
     expect(imported.pack.id).not.toBe('sec-pack')
   })
 
-  it('ships valid orca-plugin.json with contributes.pages and contributes.panels pointing to existing UI files', async () => {
+  it('ships valid orca-plugin.json with contributes.pages pointing to existing UI files and no right-sidebar panel entry', async () => {
     const repoRoot = join(__dirname, '..', '..')
     const raw = await readFile(join(repoRoot, 'orca-plugin.json'), 'utf8')
     const manifest = JSON.parse(raw) as {
@@ -144,7 +144,7 @@ describe('Pack v2, dynamic SkillPackService apply, undo ring, export/import & ma
       contributes: {
         events?: { on: string }[]
         pages: { id: string; entry: string; layout?: string; sidebar?: { placement?: string } }[]
-        panels: { id: string; entry: string }[]
+        panels?: { id: string; entry: string }[]
       }
     }
     expect(manifest.manifestVersion).toBe(2)
@@ -158,14 +158,12 @@ describe('Pack v2, dynamic SkillPackService apply, undo ring, export/import & ma
     expect(manifest.contributes.pages).toHaveLength(1)
     expect(manifest.contributes.pages[0]?.layout).toBe('full-page')
     expect(manifest.contributes.pages[0]?.sidebar?.placement).toBe('primary')
-    expect(manifest.contributes.panels).toHaveLength(1)
+    expect(manifest.contributes.panels ?? []).toHaveLength(0)
 
     await access(join(repoRoot, manifest.cover!.path))
     await access(join(repoRoot, manifest.main!))
     await access(join(repoRoot, manifest.contributes.pages[0]!.entry))
-    await access(join(repoRoot, manifest.contributes.panels[0]!.entry))
     await access(join(repoRoot, 'ui/skills-page.js'))
-    await access(join(repoRoot, 'ui/skills-panel.js'))
     await access(join(repoRoot, 'ui/skills-ui.css'))
   })
 })
