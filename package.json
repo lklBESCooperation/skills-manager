@@ -1,11 +1,12 @@
 {
   "name": "@pmstudio/skills-manager",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "files": [
     "dist",
     "orca-plugin.json",
     "ui",
-    "images/cover.png"
+    "images/cover.png",
+    "images/sidebar-icon.svg"
   ],
   "type": "commonjs",
   "main": "./dist/index.js",
