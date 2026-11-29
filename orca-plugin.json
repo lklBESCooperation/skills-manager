@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "skills-manager",
   "name": "Skills Manager",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "Unified Skills Vault, Packs, Marketplace & Read-Only Plugin Skills workbench across all PMStudio agents.",
   "cover": {
     "path": "images/cover.png",
@@ -28,7 +28,7 @@
       {
         "id": "skills-workbench",
         "title": "Skills Manager",
-        "icon": "layers",
+        "icon": "images/sidebar-icon.svg",
         "entry": "ui/skills-page.html",
         "ui": "html",
         "sidebar": {
