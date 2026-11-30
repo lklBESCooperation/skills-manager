@@ -1,6 +1,6 @@
 {
   "name": "@pmstudio/skills-manager",
-  "version": "0.3.3",
+  "version": "1.0.0",
   "files": [
     "dist",
     "orca-plugin.json",
