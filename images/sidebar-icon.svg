@@ -6,11 +6,16 @@
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="20" height="20" rx="5.5" fill="url(#skills-bg)" />
-  <rect x="5.5" y="5.5" width="5.5" height="5.5" rx="1.5" fill="#FFFFFF" fill-opacity="0.92" />
-  <rect x="5.5" y="13" width="5.5" height="5.5" rx="1.5" fill="#FFFFFF" fill-opacity="0.72" />
-  <rect x="13" y="13" width="5.5" height="5.5" rx="1.5" fill="#FFFFFF" fill-opacity="0.92" />
   <path
-    d="M15.75 4.85C16.08 7.12 16.88 7.92 19.15 8.25C16.88 8.58 16.08 9.38 15.75 11.65C15.42 9.38 14.62 8.58 12.35 8.25C14.62 7.92 15.42 7.12 15.75 4.85Z"
+    d="M15.4 7.7C14.6 6.4 13.4 6.1 12 6.1C9.7 6.1 8.3 7.3 8.3 9C8.3 10.6 9.5 11.4 12 12C14.5 12.6 15.7 13.4 15.7 15C15.7 16.7 14.3 17.9 12 17.9C10.6 17.9 9.4 17.6 8.6 16.3"
+    stroke="#FFFFFF"
+    stroke-width="2.65"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M17.8 4.4C17.98 5.32 18.48 5.82 19.4 6C18.48 6.18 17.98 6.68 17.8 7.6C17.62 6.68 17.12 6.18 16.2 6C17.12 5.82 17.62 5.32 17.8 4.4Z"
     fill="#FFFFFF"
+    fill-opacity="0.92"
   />
 </svg>
