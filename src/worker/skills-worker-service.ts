@@ -1,5 +1,6 @@
-import { lstat, readdir, readFile, realpath, stat, unlink } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { constants } from 'node:fs'
+import { access, lstat, readdir, readFile, realpath, stat, unlink } from 'node:fs/promises'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { AGENT_SKILL_DESCRIPTORS } from '../contracts/agent-skill-registry'
 import type { HostPlatform } from '../contracts/audit-command-builder'
 import type { PluginSkillRecord } from '../contracts/plugin-skill-contract'
@@ -214,6 +215,65 @@ async function isDirectoryPath(targetPath: string): Promise<boolean> {
     .catch(() => false)
 }
 
+async function directoryHasVisibleEntries(targetPath: string): Promise<boolean> {
+  try {
+    const entries = await readdir(targetPath)
+    return entries.some((name) => name !== '.DS_Store' && name !== 'Thumbs.db')
+  } catch {
+    return false
+  }
+}
+
+const AGENT_CLI_COMMANDS: Partial<Record<AgentId, readonly string[]>> = {
+  claude: ['claude'],
+  codex: ['codex'],
+  gemini: ['gemini'],
+  droid: ['droid'],
+  dsh: ['dsh-tui', 'dsh'],
+  codebuddy: ['codebuddy'],
+  antigravity: ['agy', 'antigravity'],
+  devin: ['devin'],
+  pi: ['pi'],
+  opencode: ['opencode'],
+  goose: ['goose'],
+  amp: ['amp'],
+  cline: ['cline'],
+  kimi: ['kimi'],
+  qoder: ['qodercli', 'qoder'],
+  cursor: ['cursor-agent', 'agent'],
+  kilo: ['kilo', 'kilocode'],
+  copilot: ['copilot'],
+  'qwen-code': ['qwen']
+}
+
+async function isCliCommandInstalled(
+  commands: readonly string[],
+  homeDirectory: string
+): Promise<boolean> {
+  const pathDirs = [
+    ...(process.env.PATH ? process.env.PATH.split(delimiter).filter(Boolean) : []),
+    join(homeDirectory, '.local', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin'
+  ]
+  const uniqueDirs = [...new Set(pathDirs)]
+  const extensions = process.platform === 'win32' ? ['', '.exe', '.cmd', '.bat'] : ['']
+
+  for (const dir of uniqueDirs) {
+    for (const cmd of commands) {
+      for (const ext of extensions) {
+        try {
+          await access(join(dir, `${cmd}${ext}`), constants.X_OK)
+          return true
+        } catch {
+          // try next
+        }
+      }
+    }
+  }
+  return false
+}
+
 async function detectInstalledAgentIds(
   homeDirectory: string,
   workspaceDirectory?: string
@@ -224,6 +284,13 @@ async function detectInstalledAgentIds(
       if (descriptor.capability === 'unsupported' || descriptor.capability === 'delegate') {
         return
       }
+
+      const cliCommands = AGENT_CLI_COMMANDS[descriptor.id]
+      if (cliCommands && (await isCliCommandInstalled(cliCommands, homeDirectory))) {
+        detected.add(descriptor.id)
+        return
+      }
+
       const globalDirs: string[] = []
       if (descriptor.installTargets.globalSegments) {
         globalDirs.push(join(homeDirectory, ...descriptor.installTargets.globalSegments))
@@ -249,7 +316,10 @@ async function detectInstalledAgentIds(
       }
 
       for (const dir of new Set([...globalDirs, ...workspaceDirs])) {
-        if (await isDirectoryPath(dir)) {
+        const exists = cliCommands
+          ? await directoryHasVisibleEntries(dir)
+          : await isDirectoryPath(dir)
+        if (exists) {
           detected.add(descriptor.id)
           return
         }

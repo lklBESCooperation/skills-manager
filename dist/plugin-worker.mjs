@@ -2019,8 +2019,8 @@ function emoji() {
 }
 var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-var mac = (delimiter) => {
-  const escapedDelim = escapeRegex(delimiter ?? ":");
+var mac = (delimiter2) => {
+  const escapedDelim = escapeRegex(delimiter2 ?? ":");
   return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
 };
 var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
@@ -20278,8 +20278,9 @@ var AuditFixInputSchema = external_exports.object({
 }).strict();
 
 // src/worker/skills-worker-service.ts
-import { lstat as lstat7, readdir as readdir4, readFile as readFile7, realpath as realpath8, stat as stat8, unlink } from "node:fs/promises";
-import { basename as basename5, dirname as dirname10, join as join18, resolve as resolve10 } from "node:path";
+import { constants } from "node:fs";
+import { access, lstat as lstat7, readdir as readdir4, readFile as readFile7, realpath as realpath8, stat as stat8, unlink } from "node:fs/promises";
+import { basename as basename5, delimiter, dirname as dirname10, join as join18, resolve as resolve10 } from "node:path";
 
 // src/contracts/skill-enablement.ts
 var SKILL_ENABLEMENT_SCHEMA_VERSION = 1;
@@ -24111,11 +24112,67 @@ function buildAgentRegistrySummary(detectedIds = /* @__PURE__ */ new Set(), enab
 async function isDirectoryPath(targetPath) {
   return stat8(targetPath).then((s) => s.isDirectory()).catch(() => false);
 }
+async function directoryHasVisibleEntries(targetPath) {
+  try {
+    const entries = await readdir4(targetPath);
+    return entries.some((name) => name !== ".DS_Store" && name !== "Thumbs.db");
+  } catch {
+    return false;
+  }
+}
+var AGENT_CLI_COMMANDS = {
+  claude: ["claude"],
+  codex: ["codex"],
+  gemini: ["gemini"],
+  droid: ["droid"],
+  dsh: ["dsh-tui", "dsh"],
+  codebuddy: ["codebuddy"],
+  antigravity: ["agy", "antigravity"],
+  devin: ["devin"],
+  pi: ["pi"],
+  opencode: ["opencode"],
+  goose: ["goose"],
+  amp: ["amp"],
+  cline: ["cline"],
+  kimi: ["kimi"],
+  qoder: ["qodercli", "qoder"],
+  cursor: ["cursor-agent", "agent"],
+  kilo: ["kilo", "kilocode"],
+  copilot: ["copilot"],
+  "qwen-code": ["qwen"]
+};
+async function isCliCommandInstalled(commands, homeDirectory) {
+  const pathDirs = [
+    ...process.env.PATH ? process.env.PATH.split(delimiter).filter(Boolean) : [],
+    join18(homeDirectory, ".local", "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin"
+  ];
+  const uniqueDirs = [...new Set(pathDirs)];
+  const extensions = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
+  for (const dir of uniqueDirs) {
+    for (const cmd of commands) {
+      for (const ext of extensions) {
+        try {
+          await access(join18(dir, `${cmd}${ext}`), constants.X_OK);
+          return true;
+        } catch {
+        }
+      }
+    }
+  }
+  return false;
+}
 async function detectInstalledAgentIds(homeDirectory, workspaceDirectory) {
   const detected = /* @__PURE__ */ new Set();
   await Promise.all(
     AGENT_SKILL_DESCRIPTORS.map(async (descriptor) => {
       if (descriptor.capability === "unsupported" || descriptor.capability === "delegate") {
+        return;
+      }
+      const cliCommands = AGENT_CLI_COMMANDS[descriptor.id];
+      if (cliCommands && await isCliCommandInstalled(cliCommands, homeDirectory)) {
+        detected.add(descriptor.id);
         return;
       }
       const globalDirs = [];
@@ -24141,7 +24198,8 @@ async function detectInstalledAgentIds(homeDirectory, workspaceDirectory) {
         }
       }
       for (const dir of /* @__PURE__ */ new Set([...globalDirs, ...workspaceDirs])) {
-        if (await isDirectoryPath(dir)) {
+        const exists = cliCommands ? await directoryHasVisibleEntries(dir) : await isDirectoryPath(dir);
+        if (exists) {
           detected.add(descriptor.id);
           return;
         }

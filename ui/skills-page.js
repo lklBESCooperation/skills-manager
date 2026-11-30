@@ -22999,6 +22999,8 @@ function mountSkillsWorkbench() {
   let targetScopeInitialized = false;
   let selectedAgentId = "pi";
   let agentSelectionTouched = false;
+  let agentDropdownOpen = false;
+  let showOtherAgentsInDropdown = false;
   let managedPage = 1;
   let managedShowAll = false;
   let adoptPage = 1;
@@ -23615,6 +23617,103 @@ function mountSkillsWorkbench() {
     const activeFilterAgents = filterableAgents.filter((entry) => entry.isActive);
     const otherFilterAgents = filterableAgents.filter((entry) => !entry.isActive);
     const currentAgentFilter = filters.agent ?? "all";
+    const selectedAgentMeta = currentAgentFilter === "all" ? null : filterableAgents.find((entry) => entry.agent.id === currentAgentFilter) ?? null;
+    const dropdownTriggerLabel = selectedAgentMeta ? `${selectedAgentMeta.agent.displayName} (${selectedAgentMeta.skillCount})` : `\u5168\u90E8\u542F\u7528 Agent (${activeFilterAgents.length})`;
+    const selectAgentFilter = (nextAgent) => {
+      filters.agent = nextAgent;
+      if (nextAgent !== "all" && !agentSelectionTouched) {
+        selectedAgentId = nextAgent;
+      }
+      agentDropdownOpen = false;
+      managedPage = 1;
+      adoptPage = 1;
+      renderInstalledTab();
+    };
+    const agentDropdown = el(
+      "div",
+      { className: "sm-agent-dropdown" },
+      el(
+        "button",
+        {
+          type: "button",
+          className: "sm-select sm-agent-dropdown-trigger",
+          "aria-label": "Agent \u7B5B\u9009",
+          "aria-expanded": String(agentDropdownOpen),
+          "aria-haspopup": "listbox",
+          onClick: (e) => {
+            e.stopPropagation();
+            agentDropdownOpen = !agentDropdownOpen;
+            renderInstalledTab();
+          }
+        },
+        el("span", void 0, dropdownTriggerLabel),
+        el("span", { className: "sm-agent-dropdown-caret" }, agentDropdownOpen ? "\u25B2" : "\u25BC")
+      ),
+      agentDropdownOpen ? el(
+        "div",
+        {
+          className: "sm-agent-dropdown-menu",
+          role: "listbox",
+          onClick: (e) => e.stopPropagation()
+        },
+        el(
+          "button",
+          {
+            type: "button",
+            role: "option",
+            className: `sm-agent-dropdown-item ${currentAgentFilter === "all" ? "is-selected" : ""}`,
+            "aria-selected": String(currentAgentFilter === "all"),
+            onClick: () => selectAgentFilter("all")
+          },
+          el("span", void 0, `\u5168\u90E8\u542F\u7528 Agent (${activeFilterAgents.length})`),
+          currentAgentFilter === "all" ? el("span", void 0, "\u2713") : null
+        ),
+        activeFilterAgents.length > 0 ? el("div", { className: "sm-agent-dropdown-group-label" }, "\u5DF2\u542F\u7528 / \u68C0\u6D4B\u5230") : null,
+        ...activeFilterAgents.map(({ agent, skillCount }) => {
+          const selected = currentAgentFilter === agent.id;
+          return el(
+            "button",
+            {
+              type: "button",
+              role: "option",
+              className: `sm-agent-dropdown-item ${selected ? "is-selected" : ""}`,
+              "aria-selected": String(selected),
+              onClick: () => selectAgentFilter(agent.id)
+            },
+            el("span", void 0, `${agent.displayName} (${skillCount})`),
+            selected ? el("span", void 0, "\u2713") : null
+          );
+        }),
+        otherFilterAgents.length > 0 ? el(
+          "button",
+          {
+            type: "button",
+            className: "sm-agent-dropdown-toggle",
+            "aria-expanded": String(showOtherAgentsInDropdown),
+            onClick: () => {
+              showOtherAgentsInDropdown = !showOtherAgentsInDropdown;
+              renderInstalledTab();
+            }
+          },
+          `${showOtherAgentsInDropdown ? "\u25BE" : "\u25B8"} \u5176\u4ED6\u652F\u6301\u7684 Agent (${otherFilterAgents.length})`
+        ) : null,
+        ...showOtherAgentsInDropdown ? otherFilterAgents.map(({ agent, skillCount }) => {
+          const selected = currentAgentFilter === agent.id;
+          return el(
+            "button",
+            {
+              type: "button",
+              role: "option",
+              className: `sm-agent-dropdown-item ${selected ? "is-selected" : ""}`,
+              "aria-selected": String(selected),
+              onClick: () => selectAgentFilter(agent.id)
+            },
+            el("span", void 0, `${agent.displayName} (${skillCount})`),
+            selected ? el("span", void 0, "\u2713") : null
+          );
+        }) : []
+      ) : null
+    );
     const toolbar = el(
       "div",
       { className: "sm-toolbar" },
@@ -23641,50 +23740,7 @@ function mountSkillsWorkbench() {
           "\xD7"
         ) : null
       ),
-      el(
-        "select",
-        {
-          className: "sm-select",
-          "aria-label": "Agent \u7B5B\u9009",
-          onChange: (e) => {
-            const val = e.target.value;
-            filters.agent = val || "all";
-            if (filters.agent !== "all" && !agentSelectionTouched) {
-              selectedAgentId = filters.agent;
-            }
-            managedPage = 1;
-            adoptPage = 1;
-            renderInstalledTab();
-          }
-        },
-        el(
-          "option",
-          { value: "all", selected: currentAgentFilter === "all" },
-          `\u5168\u90E8 Agent (${filterableAgents.length})`
-        ),
-        activeFilterAgents.length > 0 ? el(
-          "optgroup",
-          { label: "\u5DF2\u542F\u7528 / \u68C0\u6D4B\u5230" },
-          ...activeFilterAgents.map(
-            ({ agent, skillCount }) => el(
-              "option",
-              { value: agent.id, selected: currentAgentFilter === agent.id },
-              `${agent.displayName} (${skillCount})`
-            )
-          )
-        ) : null,
-        otherFilterAgents.length > 0 ? el(
-          "optgroup",
-          { label: "\u5176\u4ED6\u652F\u6301\u7684 Agent" },
-          ...otherFilterAgents.map(
-            ({ agent, skillCount }) => el(
-              "option",
-              { value: agent.id, selected: currentAgentFilter === agent.id },
-              `${agent.displayName} (${skillCount})`
-            )
-          )
-        ) : null
-      ),
+      agentDropdown,
       el(
         "select",
         {
@@ -24430,6 +24486,18 @@ function mountSkillsWorkbench() {
     void loadSnapshot();
     if (activeTab === "packs") {
       void packsController.load();
+    }
+  });
+  document.addEventListener("click", () => {
+    if (agentDropdownOpen) {
+      agentDropdownOpen = false;
+      renderInstalledTab();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && agentDropdownOpen) {
+      agentDropdownOpen = false;
+      renderInstalledTab();
     }
   });
   try {

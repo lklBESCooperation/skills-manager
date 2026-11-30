@@ -80,6 +80,8 @@ export function mountSkillsWorkbench(): void {
   let targetScopeInitialized = false
   let selectedAgentId: AgentId | null = 'pi'
   let agentSelectionTouched = false
+  let agentDropdownOpen = false
+  let showOtherAgentsInDropdown = false
   let managedPage = 1
   let managedShowAll = false
   let adoptPage = 1
@@ -779,6 +781,118 @@ export function mountSkillsWorkbench(): void {
     const activeFilterAgents = filterableAgents.filter((entry) => entry.isActive)
     const otherFilterAgents = filterableAgents.filter((entry) => !entry.isActive)
     const currentAgentFilter = filters.agent ?? 'all'
+    const selectedAgentMeta =
+      currentAgentFilter === 'all'
+        ? null
+        : filterableAgents.find((entry) => entry.agent.id === currentAgentFilter) ?? null
+    const dropdownTriggerLabel = selectedAgentMeta
+      ? `${selectedAgentMeta.agent.displayName} (${selectedAgentMeta.skillCount})`
+      : `全部启用 Agent (${activeFilterAgents.length})`
+
+    const selectAgentFilter = (nextAgent: AgentFilter): void => {
+      filters.agent = nextAgent
+      if (nextAgent !== 'all' && !agentSelectionTouched) {
+        selectedAgentId = nextAgent
+      }
+      agentDropdownOpen = false
+      managedPage = 1
+      adoptPage = 1
+      renderInstalledTab()
+    }
+
+    const agentDropdown = el(
+      'div',
+      { className: 'sm-agent-dropdown' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'sm-select sm-agent-dropdown-trigger',
+          'aria-label': 'Agent 筛选',
+          'aria-expanded': String(agentDropdownOpen),
+          'aria-haspopup': 'listbox',
+          onClick: (e) => {
+            e.stopPropagation()
+            agentDropdownOpen = !agentDropdownOpen
+            renderInstalledTab()
+          }
+        },
+        el('span', undefined, dropdownTriggerLabel),
+        el('span', { className: 'sm-agent-dropdown-caret' }, agentDropdownOpen ? '▲' : '▼')
+      ),
+      agentDropdownOpen
+        ? el(
+            'div',
+            {
+              className: 'sm-agent-dropdown-menu',
+              role: 'listbox',
+              onClick: (e) => e.stopPropagation()
+            },
+            el(
+              'button',
+              {
+                type: 'button',
+                role: 'option',
+                className: `sm-agent-dropdown-item ${currentAgentFilter === 'all' ? 'is-selected' : ''}`,
+                'aria-selected': String(currentAgentFilter === 'all'),
+                onClick: () => selectAgentFilter('all')
+              },
+              el('span', undefined, `全部启用 Agent (${activeFilterAgents.length})`),
+              currentAgentFilter === 'all' ? el('span', undefined, '✓') : null
+            ),
+            activeFilterAgents.length > 0
+              ? el('div', { className: 'sm-agent-dropdown-group-label' }, '已启用 / 检测到')
+              : null,
+            ...activeFilterAgents.map(({ agent, skillCount }) => {
+              const selected = currentAgentFilter === agent.id
+              return el(
+                'button',
+                {
+                  type: 'button',
+                  role: 'option',
+                  className: `sm-agent-dropdown-item ${selected ? 'is-selected' : ''}`,
+                  'aria-selected': String(selected),
+                  onClick: () => selectAgentFilter(agent.id)
+                },
+                el('span', undefined, `${agent.displayName} (${skillCount})`),
+                selected ? el('span', undefined, '✓') : null
+              )
+            }),
+            otherFilterAgents.length > 0
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'sm-agent-dropdown-toggle',
+                    'aria-expanded': String(showOtherAgentsInDropdown),
+                    onClick: () => {
+                      showOtherAgentsInDropdown = !showOtherAgentsInDropdown
+                      renderInstalledTab()
+                    }
+                  },
+                  `${showOtherAgentsInDropdown ? '▾' : '▸'} 其他支持的 Agent (${otherFilterAgents.length})`
+                )
+              : null,
+            ...(showOtherAgentsInDropdown
+              ? otherFilterAgents.map(({ agent, skillCount }) => {
+                  const selected = currentAgentFilter === agent.id
+                  return el(
+                    'button',
+                    {
+                      type: 'button',
+                      role: 'option',
+                      className: `sm-agent-dropdown-item ${selected ? 'is-selected' : ''}`,
+                      'aria-selected': String(selected),
+                      onClick: () => selectAgentFilter(agent.id)
+                    },
+                    el('span', undefined, `${agent.displayName} (${skillCount})`),
+                    selected ? el('span', undefined, '✓') : null
+                  )
+                })
+              : [])
+          )
+        : null
+    )
 
     const toolbar = el(
       'div',
@@ -808,54 +922,7 @@ export function mountSkillsWorkbench(): void {
             )
           : null
       ),
-      el(
-        'select',
-        {
-          className: 'sm-select',
-          'aria-label': 'Agent 筛选',
-          onChange: (e) => {
-            const val = (e.target as HTMLSelectElement).value as AgentFilter
-            filters.agent = val || 'all'
-            if (filters.agent !== 'all' && !agentSelectionTouched) {
-              selectedAgentId = filters.agent
-            }
-            managedPage = 1
-            adoptPage = 1
-            renderInstalledTab()
-          }
-        },
-        el(
-          'option',
-          { value: 'all', selected: currentAgentFilter === 'all' },
-          `全部 Agent (${filterableAgents.length})`
-        ),
-        activeFilterAgents.length > 0
-          ? el(
-              'optgroup',
-              { label: '已启用 / 检测到' },
-              ...activeFilterAgents.map(({ agent, skillCount }) =>
-                el(
-                  'option',
-                  { value: agent.id, selected: currentAgentFilter === agent.id },
-                  `${agent.displayName} (${skillCount})`
-                )
-              )
-            )
-          : null,
-        otherFilterAgents.length > 0
-          ? el(
-              'optgroup',
-              { label: '其他支持的 Agent' },
-              ...otherFilterAgents.map(({ agent, skillCount }) =>
-                el(
-                  'option',
-                  { value: agent.id, selected: currentAgentFilter === agent.id },
-                  `${agent.displayName} (${skillCount})`
-                )
-              )
-            )
-          : null
-      ),
+      agentDropdown,
       el(
         'select',
         {
@@ -1687,6 +1754,20 @@ export function mountSkillsWorkbench(): void {
     void loadSnapshot()
     if (activeTab === 'packs') {
       void packsController.load()
+    }
+  })
+
+  document.addEventListener('click', () => {
+    if (agentDropdownOpen) {
+      agentDropdownOpen = false
+      renderInstalledTab()
+    }
+  })
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && agentDropdownOpen) {
+      agentDropdownOpen = false
+      renderInstalledTab()
     }
   })
 
