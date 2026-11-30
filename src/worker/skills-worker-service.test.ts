@@ -87,9 +87,11 @@ describe('SkillsWorkerService', () => {
     for (const item of snap.managedSkills) {
       expect('agents' in item).toBe(false)
       expect('agentDetails' in item).toBe(false)
+      expect(typeof item.enabledAgentMask).toBe('string')
       expect(item.supportedAgentCount).toBeGreaterThan(0)
     }
     expect(snap.adoptableSkills.map((a) => a.id)).toEqual(['beta-canonical', 'delta-adopt'])
+    expect(snap.adoptableSkills.find((a) => a.id === 'delta-adopt')?.agentIds).toContain('claude')
     expect(snap.pluginSkills.map((p) => p.id)).toEqual(['codex-sys'])
 
     // Toggle alpha-skill disabled in project scope, then restore inherit

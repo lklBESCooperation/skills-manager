@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { HostPlatform } from './audit-command-builder'
+import { AGENT_SKILL_DESCRIPTORS } from './agent-skill-registry'
 import type { PluginSkillRecord } from './plugin-skill-contract'
 import type { SkillAuditReport } from './skill-audit-contract'
 import type {
@@ -93,6 +94,10 @@ export type ManagedSkillViewItem = {
   origin: SkillEnablementOrigin
   enabledAgentCount: number
   supportedAgentCount: number
+  /** Compact bitmask of enabled agents (indexed by `agentRegistry` order) used in snapshots. */
+  enabledAgentMask?: string
+  /** Optional explicit list of enabled agent IDs (for tests or direct callers). */
+  enabledAgentIds?: AgentId[]
   agents?: Partial<Record<AgentId, boolean>>
   agentDetails?: Partial<Record<AgentId, EffectiveAgentSkillState>>
 }
@@ -111,6 +116,8 @@ export type AdoptableSkillViewItem = {
   originPath: string
   mergePaths: string[]
   conflictCount: number
+  /** Inferred agent IDs whose skill directory holds this un-adopted skill. */
+  agentIds?: AgentId[]
 }
 
 export type WorkbenchSnapshotOutput = {
@@ -125,6 +132,74 @@ export type WorkbenchSnapshotOutput = {
 }
 
 export type QuickPanelSkillItem = Omit<ManagedSkillViewItem, 'agents' | 'agentDetails'>
+
+const MASK_CHUNK_BITS = 30
+
+export function encodeEnabledAgentMask(
+  agents: Partial<Record<AgentId, boolean>> | undefined,
+  orderedIds: readonly AgentId[]
+): string {
+  if (!agents || orderedIds.length === 0) {
+    return ''
+  }
+  const chunks: string[] = []
+  for (let offset = 0; offset < orderedIds.length; offset += MASK_CHUNK_BITS) {
+    let chunk = 0
+    const end = Math.min(offset + MASK_CHUNK_BITS, orderedIds.length)
+    for (let i = offset; i < end; i += 1) {
+      if (agents[orderedIds[i]!] === true) {
+        chunk |= 1 << (i - offset)
+      }
+    }
+    chunks.push(chunk.toString(36))
+  }
+  return chunks.join('.')
+}
+
+export function decodeEnabledAgentIds(
+  mask: string | undefined,
+  orderedIds: readonly AgentId[]
+): AgentId[] {
+  if (!mask || orderedIds.length === 0) {
+    return []
+  }
+  const chunks = mask.split('.')
+  const result: AgentId[] = []
+  for (let c = 0; c < chunks.length; c += 1) {
+    const val = Number.parseInt(chunks[c] || '0', 36)
+    if (!Number.isFinite(val) || val === 0) {
+      continue
+    }
+    const offset = c * MASK_CHUNK_BITS
+    const end = Math.min(offset + MASK_CHUNK_BITS, orderedIds.length)
+    for (let i = offset; i < end; i += 1) {
+      if ((val & (1 << (i - offset))) !== 0) {
+        result.push(orderedIds[i]!)
+      }
+    }
+  }
+  return result
+}
+
+const DEFAULT_ORDERED_AGENT_IDS: readonly AgentId[] = AGENT_SKILL_DESCRIPTORS.map((d) => d.id)
+
+export function resolveSkillEnabledAgentIds(
+  item: Pick<ManagedSkillViewItem, 'enabledAgentIds' | 'enabledAgentMask' | 'agents'>,
+  orderedIds: readonly AgentId[] = DEFAULT_ORDERED_AGENT_IDS
+): AgentId[] {
+  if (item.enabledAgentIds !== undefined) {
+    return item.enabledAgentIds
+  }
+  if (item.enabledAgentMask !== undefined) {
+    return decodeEnabledAgentIds(item.enabledAgentMask, orderedIds)
+  }
+  if (item.agents !== undefined) {
+    return Object.entries(item.agents)
+      .filter(([, enabled]) => enabled === true)
+      .map(([agentId]) => agentId as AgentId)
+  }
+  return []
+}
 
 export type QuickPanelSnapshotOutput = {
   hostPlatform: HostPlatform

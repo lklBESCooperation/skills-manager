@@ -4,81 +4,6 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// src/ui/agent-matrix-cache.ts
-var AgentMatrixCache = class {
-  entries = /* @__PURE__ */ new Map();
-  loadingKeys = /* @__PURE__ */ new Set();
-  errors = /* @__PURE__ */ new Map();
-  rowGenerations = /* @__PURE__ */ new Map();
-  globalGeneration = 0;
-  resolve(item) {
-    if (item.agents !== void 0 && item.agentDetails !== void 0) {
-      return {
-        agents: item.agents,
-        agentDetails: item.agentDetails
-      };
-    }
-    const cached2 = this.entries.get(item.rowKey);
-    if (!cached2) {
-      return null;
-    }
-    return {
-      agents: item.agents ?? cached2.agents,
-      agentDetails: item.agentDetails ?? cached2.agentDetails
-    };
-  }
-  has(rowKey) {
-    return this.entries.has(rowKey);
-  }
-  isLoading(rowKey) {
-    return this.loadingKeys.has(rowKey);
-  }
-  getError(rowKey) {
-    return this.errors.get(rowKey);
-  }
-  invalidateAll() {
-    this.entries.clear();
-    this.loadingKeys.clear();
-    this.errors.clear();
-    this.rowGenerations.clear();
-    this.globalGeneration += 1;
-  }
-  invalidateRow(rowKey) {
-    this.entries.delete(rowKey);
-    this.loadingKeys.delete(rowKey);
-    this.errors.delete(rowKey);
-    this.rowGenerations.set(rowKey, (this.rowGenerations.get(rowKey) ?? 0) + 1);
-  }
-  async load(item, fetcher, onUpdate, formatError2 = (err) => String(err || "Unknown error")) {
-    if (this.resolve(item) || this.loadingKeys.has(item.rowKey)) {
-      return;
-    }
-    const expectedGlobalGen = this.globalGeneration;
-    const expectedRowGen = this.rowGenerations.get(item.rowKey) ?? 0;
-    const isCurrent = () => this.globalGeneration === expectedGlobalGen && (this.rowGenerations.get(item.rowKey) ?? 0) === expectedRowGen;
-    this.loadingKeys.add(item.rowKey);
-    this.errors.delete(item.rowKey);
-    onUpdate();
-    try {
-      const matrix = await fetcher({ skillId: item.id, scope: item.scope });
-      if (!isCurrent()) {
-        return;
-      }
-      this.entries.set(matrix.rowKey || item.rowKey, matrix);
-    } catch (error62) {
-      if (!isCurrent()) {
-        return;
-      }
-      this.errors.set(item.rowKey, formatError2(error62));
-    } finally {
-      if (isCurrent()) {
-        this.loadingKeys.delete(item.rowKey);
-        onUpdate();
-      }
-    }
-  }
-};
-
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -19796,6 +19721,364 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
+// src/contracts/tui-agent.ts
+var TUI_AGENTS = [
+  "claude",
+  "claude-agent-teams",
+  "codebuddy",
+  "openclaude",
+  "codex",
+  "autohand",
+  "opencode",
+  "opencode2",
+  "mimo-code",
+  "pi",
+  "omp",
+  "qoder",
+  "qoder-cn",
+  "gemini",
+  "antigravity",
+  "aider",
+  "goose",
+  "amp",
+  "kilo",
+  "kiro",
+  "crush",
+  "aug",
+  "cline",
+  "codebuff",
+  "freebuff",
+  "command-code",
+  "continue",
+  "cursor",
+  "droid",
+  "kimi",
+  "mistral-vibe",
+  "qwen-code",
+  "rovo",
+  "hermes",
+  "openclaw",
+  "copilot",
+  "grok",
+  "devin",
+  "ante",
+  "trae",
+  "muse",
+  "zcode",
+  "prime-agent",
+  "dsh",
+  "jcode"
+];
+var TUI_AGENT_SET = new Set(TUI_AGENTS);
+
+// src/contracts/agent-skill-registry.ts
+var CANONICAL_DEFAULT = { global: true, workspace: true };
+var NO_PRIVATE_TARGET = { globalSegments: null, workspaceSegments: null };
+function canonicalManaged(id, displayName, extra) {
+  return {
+    id,
+    displayName,
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: NO_PRIVATE_TARGET,
+    ...extra
+  };
+}
+var AGENT_SKILL_REGISTRY = {
+  codex: canonicalManaged("codex", "Codex", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".codex", "skills"]],
+      workspaceSegments: [[".codex", "skills"]],
+      acpHomeEnv: "CODEX_HOME"
+    },
+    bundledReadonlySegments: [[".codex", "skills", ".system"]]
+  }),
+  claude: {
+    id: "claude",
+    displayName: "Claude Code",
+    capability: "managed",
+    readsCanonical: { global: false, workspace: false },
+    installTargets: {
+      globalSegments: [".claude", "skills"],
+      workspaceSegments: [".claude", "skills"],
+      homeEnv: "CLAUDE_CONFIG_DIR"
+    }
+  },
+  "claude-agent-teams": {
+    id: "claude-agent-teams",
+    displayName: "Claude Agent Teams",
+    capability: "delegate",
+    delegatesTo: "claude",
+    readsCanonical: { global: false, workspace: false },
+    installTargets: NO_PRIVATE_TARGET
+  },
+  cursor: {
+    id: "cursor",
+    displayName: "Cursor",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".cursor", "skills"],
+      workspaceSegments: null
+    },
+    discoveryOnlyRoots: {
+      workspaceSegments: [[".cursor", "skills"]],
+      acpHomeEnv: "CURSOR_CONFIG_DIR"
+    },
+    borrowedOwners: {
+      global: ["claude", "codex", "grok"],
+      workspace: ["claude", "codex", "grok"]
+    },
+    bundledReadonlySegments: [[".cursor", "skills-cursor"]]
+  },
+  gemini: canonicalManaged("gemini", "Gemini CLI", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".gemini", "skills"]],
+      acpHomeEnv: "GEMINI_CLI_HOME"
+    },
+    retiredInstallRoots: [[".gemini", "skills"]]
+  }),
+  droid: {
+    id: "droid",
+    displayName: "Droid",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".factory", "skills"],
+      workspaceSegments: [".factory", "skills"]
+    },
+    discoveryOnlyRoots: {
+      acpHomeEnv: "FACTORY_HOME_OVERRIDE"
+    }
+  },
+  continue: {
+    id: "continue",
+    displayName: "Continue",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".continue", "skills"],
+      workspaceSegments: [".continue", "skills"]
+    }
+  },
+  trae: {
+    id: "trae",
+    displayName: "Trae",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".trae-cn", "skills"],
+      workspaceSegments: [".trae", "skills"]
+    }
+  },
+  grok: {
+    id: "grok",
+    displayName: "Grok",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".grok", "skills"],
+      workspaceSegments: [".grok", "skills"],
+      homeEnv: "GROK_HOME"
+    }
+  },
+  aug: {
+    id: "aug",
+    displayName: "Augment",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".augment", "skills"],
+      workspaceSegments: [".augment", "skills"]
+    },
+    discoveryOnlyRoots: {
+      acpHomeEnv: "AUGMENT_CACHE_DIR"
+    },
+    borrowedOwners: {
+      global: ["claude"],
+      workspace: ["claude"]
+    }
+  },
+  muse: canonicalManaged("muse", "Muse", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".config", "muse", "skills"]]
+    }
+  }),
+  zcode: {
+    id: "zcode",
+    displayName: "ZCode",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".zcode", "skills"],
+      workspaceSegments: null
+    }
+  },
+  codebuddy: {
+    id: "codebuddy",
+    displayName: "CodeBuddy",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".codebuddy", "skills"],
+      workspaceSegments: [".codebuddy", "skills"]
+    },
+    discoveryOnlyRoots: {
+      acpHomeEnv: "CODEBUDDY_CONFIG_DIR"
+    }
+  },
+  kiro: {
+    id: "kiro",
+    displayName: "Kiro",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".kiro", "skills"],
+      workspaceSegments: [".kiro", "skills"],
+      homeEnv: "KIRO_HOME"
+    }
+  },
+  antigravity: {
+    id: "antigravity",
+    displayName: "Antigravity",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".gemini", "config", "skills"],
+      workspaceSegments: null
+    },
+    discoveryOnlyRoots: {
+      globalSegments: [[".gemini", "antigravity-cli", "skills"]],
+      acpHomeEnv: "GEMINI_HOME"
+    }
+  },
+  openclaude: {
+    id: "openclaude",
+    displayName: "OpenClaude",
+    capability: "managed",
+    readsCanonical: CANONICAL_DEFAULT,
+    installTargets: {
+      globalSegments: [".openclaude", "skills"],
+      workspaceSegments: [".openclaude", "skills"],
+      homeEnv: "OPENCLAUDE_CONFIG_DIR"
+    },
+    borrowedOwners: {
+      global: ["claude"],
+      workspace: ["claude"]
+    }
+  },
+  autohand: canonicalManaged("autohand", "Autohand Code"),
+  goose: canonicalManaged("goose", "Goose"),
+  crush: canonicalManaged("crush", "Crush"),
+  "command-code": canonicalManaged("command-code", "Command Code"),
+  "mistral-vibe": canonicalManaged("mistral-vibe", "Mistral Vibe"),
+  "qwen-code": canonicalManaged("qwen-code", "Qwen Code", {
+    discoveryOnlyRoots: { acpHomeEnv: "QWEN_HOME" }
+  }),
+  rovo: canonicalManaged("rovo", "Rovo Dev"),
+  openclaw: canonicalManaged("openclaw", "OpenClaw"),
+  devin: canonicalManaged("devin", "Devin"),
+  opencode: canonicalManaged("opencode", "OpenCode", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".config", "opencode", "skills"]],
+      workspaceSegments: [[".opencode", "skills"]]
+    },
+    borrowedOwners: {
+      global: ["claude"],
+      workspace: ["claude"]
+    }
+  }),
+  pi: canonicalManaged("pi", "Pi", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".pi", "agent", "skills"]]
+    }
+  }),
+  amp: canonicalManaged("amp", "Amp"),
+  kilo: canonicalManaged("kilo", "Kilo Code"),
+  cline: canonicalManaged("cline", "Cline", {
+    discoveryOnlyRoots: { acpHomeEnv: "CLINE_DIR" }
+  }),
+  kimi: canonicalManaged("kimi", "Kimi", {
+    discoveryOnlyRoots: { acpHomeEnv: "KIMI_CODE_HOME" }
+  }),
+  copilot: canonicalManaged("copilot", "GitHub Copilot", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".copilot", "skills"]],
+      workspaceSegments: [[".github", "skills"]],
+      acpHomeEnv: "COPILOT_HOME"
+    },
+    borrowedOwners: {
+      workspace: ["claude"]
+    }
+  }),
+  opencode2: canonicalManaged("opencode2", "OpenCode 2", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".config", "opencode", "skills"]],
+      workspaceSegments: [[".opencode", "skills"]]
+    },
+    borrowedOwners: {
+      global: ["claude"],
+      workspace: ["claude"]
+    }
+  }),
+  "mimo-code": canonicalManaged("mimo-code", "MiMo Code", {
+    discoveryOnlyRoots: { acpHomeEnv: "MIMOCODE_CONFIG_DIR" }
+  }),
+  omp: canonicalManaged("omp", "OMP", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".omp", "agent", "skills"]],
+      acpHomeEnv: "PI_CODING_AGENT_DIR"
+    }
+  }),
+  "prime-agent": canonicalManaged("prime-agent", "Prime Agent", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".prime", "agent", "skills"]],
+      workspaceSegments: [[".prime", "agent", "skills"]]
+    }
+  }),
+  qoder: canonicalManaged("qoder", "Qoder", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".qoder", "skills"]],
+      workspaceSegments: [[".qoder", "skills"]]
+    }
+  }),
+  "qoder-cn": canonicalManaged("qoder-cn", "Qoder CN", {
+    discoveryOnlyRoots: {
+      globalSegments: [[".qoder-cn", "skills"]],
+      workspaceSegments: [[".qoder-cn", "skills"]]
+    }
+  }),
+  codebuff: canonicalManaged("codebuff", "Codebuff"),
+  freebuff: canonicalManaged("freebuff", "Freebuff"),
+  ante: canonicalManaged("ante", "Ante"),
+  jcode: canonicalManaged("jcode", "Jcode"),
+  dsh: canonicalManaged("dsh", "DeepSeek Harness", {
+    discoveryOnlyRoots: { acpHomeEnv: "DSH_HOME" }
+  }),
+  hermes: {
+    id: "hermes",
+    displayName: "Hermes Agent",
+    capability: "discovery-only",
+    readsCanonical: { global: false, workspace: false },
+    installTargets: NO_PRIVATE_TARGET,
+    discoveryOnlyRoots: {
+      globalSegments: [[".hermes", "skills"]],
+      customHomeResolver: "hermes-platform-home",
+      acpHomeEnv: "HERMES_HOME"
+    }
+  },
+  aider: {
+    id: "aider",
+    displayName: "Aider",
+    capability: "unsupported",
+    readsCanonical: { global: false, workspace: false },
+    installTargets: NO_PRIVATE_TARGET
+  }
+};
+var AGENT_SKILL_DESCRIPTORS = TUI_AGENTS.map(
+  (agent) => AGENT_SKILL_REGISTRY[agent]
+);
+
 // src/contracts/skill-pack-contract.ts
 var DynamicPackConditionSchema = external_exports.object({
   field: external_exports.enum(["tag", "author", "sourceKind", "namePrefix"]),
@@ -19884,56 +20167,6 @@ var SkillPackUndoRingSchema = external_exports.object({
   snapshots: external_exports.array(SkillPackUndoSnapshotSchema).max(10)
 }).strict();
 
-// src/contracts/tui-agent.ts
-var TUI_AGENTS = [
-  "claude",
-  "claude-agent-teams",
-  "codebuddy",
-  "openclaude",
-  "codex",
-  "autohand",
-  "opencode",
-  "opencode2",
-  "mimo-code",
-  "pi",
-  "omp",
-  "qoder",
-  "qoder-cn",
-  "gemini",
-  "antigravity",
-  "aider",
-  "goose",
-  "amp",
-  "kilo",
-  "kiro",
-  "crush",
-  "aug",
-  "cline",
-  "codebuff",
-  "freebuff",
-  "command-code",
-  "continue",
-  "cursor",
-  "droid",
-  "kimi",
-  "mistral-vibe",
-  "qwen-code",
-  "rovo",
-  "hermes",
-  "openclaw",
-  "copilot",
-  "grok",
-  "devin",
-  "ante",
-  "trae",
-  "muse",
-  "zcode",
-  "prime-agent",
-  "dsh",
-  "jcode"
-];
-var TUI_AGENT_SET = new Set(TUI_AGENTS);
-
 // src/contracts/skill-ui-bridge-contract.ts
 var SKILL_BRIDGE_METHODS = {
   workbenchSnapshot: "skills.workbench.snapshot",
@@ -19958,6 +20191,41 @@ var SKILL_BRIDGE_EVENTS = {
   skillsChanged: "skills.changed",
   contextChanged: "skills.contextChanged"
 };
+var MASK_CHUNK_BITS = 30;
+function decodeEnabledAgentIds(mask, orderedIds) {
+  if (!mask || orderedIds.length === 0) {
+    return [];
+  }
+  const chunks = mask.split(".");
+  const result = [];
+  for (let c = 0; c < chunks.length; c += 1) {
+    const val = Number.parseInt(chunks[c] || "0", 36);
+    if (!Number.isFinite(val) || val === 0) {
+      continue;
+    }
+    const offset = c * MASK_CHUNK_BITS;
+    const end = Math.min(offset + MASK_CHUNK_BITS, orderedIds.length);
+    for (let i = offset; i < end; i += 1) {
+      if ((val & 1 << i - offset) !== 0) {
+        result.push(orderedIds[i]);
+      }
+    }
+  }
+  return result;
+}
+var DEFAULT_ORDERED_AGENT_IDS = AGENT_SKILL_DESCRIPTORS.map((d) => d.id);
+function resolveSkillEnabledAgentIds(item, orderedIds = DEFAULT_ORDERED_AGENT_IDS) {
+  if (item.enabledAgentIds !== void 0) {
+    return item.enabledAgentIds;
+  }
+  if (item.enabledAgentMask !== void 0) {
+    return decodeEnabledAgentIds(item.enabledAgentMask, orderedIds);
+  }
+  if (item.agents !== void 0) {
+    return Object.entries(item.agents).filter(([, enabled]) => enabled === true).map(([agentId]) => agentId);
+  }
+  return [];
+}
 var SkillAgentMatrixInputSchema = external_exports.object({
   skillId: external_exports.string().min(1).max(128),
   scope: external_exports.enum(["user", "workspace"])
@@ -20010,6 +20278,81 @@ var AuditFixInputSchema = external_exports.object({
   kinds: external_exports.array(external_exports.enum(["orphan-symlink", "readonly-plugin-exposure"])).optional(),
   paths: external_exports.array(external_exports.string().min(1)).optional()
 }).strict();
+
+// src/ui/agent-matrix-cache.ts
+var AgentMatrixCache = class {
+  entries = /* @__PURE__ */ new Map();
+  loadingKeys = /* @__PURE__ */ new Set();
+  errors = /* @__PURE__ */ new Map();
+  rowGenerations = /* @__PURE__ */ new Map();
+  globalGeneration = 0;
+  resolve(item) {
+    if (item.agents !== void 0 && item.agentDetails !== void 0) {
+      return {
+        agents: item.agents,
+        agentDetails: item.agentDetails
+      };
+    }
+    const cached2 = this.entries.get(item.rowKey);
+    if (!cached2) {
+      return null;
+    }
+    return {
+      agents: item.agents ?? cached2.agents,
+      agentDetails: item.agentDetails ?? cached2.agentDetails
+    };
+  }
+  has(rowKey) {
+    return this.entries.has(rowKey);
+  }
+  isLoading(rowKey) {
+    return this.loadingKeys.has(rowKey);
+  }
+  getError(rowKey) {
+    return this.errors.get(rowKey);
+  }
+  invalidateAll() {
+    this.entries.clear();
+    this.loadingKeys.clear();
+    this.errors.clear();
+    this.rowGenerations.clear();
+    this.globalGeneration += 1;
+  }
+  invalidateRow(rowKey) {
+    this.entries.delete(rowKey);
+    this.loadingKeys.delete(rowKey);
+    this.errors.delete(rowKey);
+    this.rowGenerations.set(rowKey, (this.rowGenerations.get(rowKey) ?? 0) + 1);
+  }
+  async load(item, fetcher, onUpdate, formatError2 = (err) => String(err || "Unknown error")) {
+    if (this.resolve(item) || this.loadingKeys.has(item.rowKey)) {
+      return;
+    }
+    const expectedGlobalGen = this.globalGeneration;
+    const expectedRowGen = this.rowGenerations.get(item.rowKey) ?? 0;
+    const isCurrent = () => this.globalGeneration === expectedGlobalGen && (this.rowGenerations.get(item.rowKey) ?? 0) === expectedRowGen;
+    this.loadingKeys.add(item.rowKey);
+    this.errors.delete(item.rowKey);
+    onUpdate();
+    try {
+      const matrix = await fetcher({ skillId: item.id, scope: item.scope });
+      if (!isCurrent()) {
+        return;
+      }
+      this.entries.set(matrix.rowKey || item.rowKey, matrix);
+    } catch (error62) {
+      if (!isCurrent()) {
+        return;
+      }
+      this.errors.set(item.rowKey, formatError2(error62));
+    } finally {
+      if (isCurrent()) {
+        this.loadingKeys.delete(item.rowKey);
+        onUpdate();
+      }
+    }
+  }
+};
 
 // src/ui/dom-helpers.ts
 function el(tag, attrs, ...children) {
@@ -20269,18 +20612,26 @@ var bridgeClient = {
 var DEFAULT_WORKBENCH_FILTERS = {
   query: "",
   scope: "all",
-  status: "all"
+  status: "all",
+  agent: "all"
 };
 function hasActiveFilters(filters) {
-  return filters.query.trim().length > 0 || filters.scope !== "all" || filters.status !== "all";
+  return filters.query.trim().length > 0 || filters.scope !== "all" || filters.status !== "all" || (filters.agent ?? "all") !== "all";
+}
+function isSkillEnabledForAgent(item, agentId) {
+  return resolveSkillEnabledAgentIds(item).includes(agentId);
 }
 function filterManagedSkills(skills, filters) {
   const needle = filters.query.trim().toLowerCase();
+  const agentFilter = filters.agent ?? "all";
   return skills.filter((item) => {
     if (filters.scope !== "all" && item.scope !== filters.scope) {
       return false;
     }
     if (filters.status !== "all" && item.effective !== filters.status) {
+      return false;
+    }
+    if (agentFilter !== "all" && !isSkillEnabledForAgent(item, agentFilter)) {
       return false;
     }
     if (!needle) {
@@ -20299,8 +20650,12 @@ function filterManagedSkills(skills, filters) {
 }
 function filterAdoptableSkills(skills, filters) {
   const needle = filters.query.trim().toLowerCase();
+  const agentFilter = filters.agent ?? "all";
   return skills.filter((item) => {
     if (filters.scope !== "all" && item.scope !== filters.scope) {
+      return false;
+    }
+    if (agentFilter !== "all" && !(item.agentIds ?? []).includes(agentFilter)) {
       return false;
     }
     if (!needle) {
@@ -21824,12 +22179,11 @@ function selectEnabledDropdownAgents(agentRegistry, managedSkills = [], resolved
   if (supported.length === 0) {
     return [];
   }
+  const orderedIds = agentRegistry.map((a) => a.id);
   const activeInSkills = /* @__PURE__ */ new Set();
   for (const skill of managedSkills) {
-    for (const [agentId, on] of Object.entries(skill.agents ?? {})) {
-      if (on === true) {
-        activeInSkills.add(agentId);
-      }
+    for (const agentId of resolveSkillEnabledAgentIds(skill, orderedIds)) {
+      activeInSkills.add(agentId);
     }
   }
   for (const matrix of resolvedMatrices.values()) {
@@ -21862,6 +22216,34 @@ function resolveDefaultSelectedAgent(dropdownAgents, currentSelection, userTouch
     return currentSelection;
   }
   return dropdownAgents[0]?.id ?? null;
+}
+function selectFilterableAgents(agentRegistry, managedSkills = [], adoptableSkills = []) {
+  const orderedIds = agentRegistry.map((a) => a.id);
+  const counts = /* @__PURE__ */ new Map();
+  const bump = (agentId) => {
+    counts.set(agentId, (counts.get(agentId) ?? 0) + 1);
+  };
+  for (const skill of managedSkills) {
+    for (const agentId of resolveSkillEnabledAgentIds(skill, orderedIds)) {
+      bump(agentId);
+    }
+  }
+  for (const item of adoptableSkills) {
+    for (const agentId of item.agentIds ?? []) {
+      bump(agentId);
+    }
+  }
+  return agentRegistry.filter((agent) => agent.capability !== "unsupported").map((agent) => {
+    const skillCount = counts.get(agent.id) ?? 0;
+    const isActive = Boolean(agent.enabled || agent.detected || skillCount > 0);
+    return { agent, skillCount, isActive };
+  }).sort((a, b) => {
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    if (a.agent.id === "pi" && b.agent.id !== "pi") return -1;
+    if (b.agent.id === "pi" && a.agent.id !== "pi") return 1;
+    if (b.skillCount !== a.skillCount) return b.skillCount - a.skillCount;
+    return a.agent.displayName.localeCompare(b.agent.displayName);
+  });
 }
 function getAuditFindingAction(finding) {
   if (finding.fixable) {
@@ -22865,7 +23247,10 @@ function mountSkillsWorkbench() {
     const isDescExpanded = expandedDescriptions.has(item.rowKey);
     const matrixFilter = matrixFilterByRow.get(item.rowKey) ?? "all";
     const resolvedMatrix = agentMatrixCache.resolve(item);
-    const enabledAgents = Object.entries(resolvedMatrix?.agents ?? {}).filter(([, enabled]) => Boolean(enabled)).map(([agentId]) => agentMap.get(agentId)?.displayName ?? agentId);
+    const enabledAgentIdsForCard = resolvedMatrix ? Object.entries(resolvedMatrix.agents).filter(([, enabled]) => Boolean(enabled)).map(([agentId]) => agentId) : resolveSkillEnabledAgentIds(item);
+    const enabledAgents = enabledAgentIdsForCard.map(
+      (agentId) => agentMap.get(agentId)?.displayName ?? agentId
+    );
     const previewAgents = enabledAgents.slice(0, 4);
     const extraAgentsCount = Math.max(0, enabledAgents.length - previewAgents.length);
     const showInheritBtn = snapshot?.activeWorkspace.isLocalDirectoryAvailable && targetWriteScope === "project" && item.origin === "project";
@@ -23222,6 +23607,14 @@ function mountSkillsWorkbench() {
       }
       renderInstalledTab();
     };
+    const filterableAgents = selectFilterableAgents(
+      snapshot.agentRegistry,
+      snapshot.managedSkills,
+      snapshot.adoptableSkills
+    );
+    const activeFilterAgents = filterableAgents.filter((entry) => entry.isActive);
+    const otherFilterAgents = filterableAgents.filter((entry) => !entry.isActive);
+    const currentAgentFilter = filters.agent ?? "all";
     const toolbar = el(
       "div",
       { className: "sm-toolbar" },
@@ -23246,6 +23639,50 @@ function mountSkillsWorkbench() {
             }
           },
           "\xD7"
+        ) : null
+      ),
+      el(
+        "select",
+        {
+          className: "sm-select",
+          "aria-label": "Agent \u7B5B\u9009",
+          onChange: (e) => {
+            const val = e.target.value;
+            filters.agent = val || "all";
+            if (filters.agent !== "all" && !agentSelectionTouched) {
+              selectedAgentId = filters.agent;
+            }
+            managedPage = 1;
+            adoptPage = 1;
+            renderInstalledTab();
+          }
+        },
+        el(
+          "option",
+          { value: "all", selected: currentAgentFilter === "all" },
+          `\u5168\u90E8 Agent (${filterableAgents.length})`
+        ),
+        activeFilterAgents.length > 0 ? el(
+          "optgroup",
+          { label: "\u5DF2\u542F\u7528 / \u68C0\u6D4B\u5230" },
+          ...activeFilterAgents.map(
+            ({ agent, skillCount }) => el(
+              "option",
+              { value: agent.id, selected: currentAgentFilter === agent.id },
+              `${agent.displayName} (${skillCount})`
+            )
+          )
+        ) : null,
+        otherFilterAgents.length > 0 ? el(
+          "optgroup",
+          { label: "\u5176\u4ED6\u652F\u6301\u7684 Agent" },
+          ...otherFilterAgents.map(
+            ({ agent, skillCount }) => el(
+              "option",
+              { value: agent.id, selected: currentAgentFilter === agent.id },
+              `${agent.displayName} (${skillCount})`
+            )
+          )
         ) : null
       ),
       el(

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { PluginSkillRecord } from '../contracts/plugin-skill-contract'
-import type { ManagedSkillViewItem } from '../contracts/skill-ui-bridge-contract'
+import type {
+  AdoptableSkillViewItem,
+  ManagedSkillViewItem
+} from '../contracts/skill-ui-bridge-contract'
 import {
   applyOptimisticMutation,
+  filterAdoptableSkills,
   filterManagedSkills,
   filterPluginSkills,
+  hasActiveFilters,
   reconcileMutatedSkills,
   reconcileQuickPanelSkills,
   rollbackOptimisticMutation,
@@ -190,5 +195,50 @@ describe('filter-model and optimistic rollback', () => {
     expect(
       summarizeMutationFeedback([{ conflicts: [], readonlyBlocked: [], failed: [] }], '「Rex」')
     ).toEqual({ kind: 'success' })
+  })
+
+  it('filters managed and adoptable skills by agent', () => {
+    const managed: ManagedSkillViewItem[] = [
+      makeManaged({
+        rowKey: 'user:alpha',
+        id: 'alpha',
+        enabledAgentIds: ['claude', 'pi'],
+        agents: undefined
+      }),
+      makeManaged({
+        rowKey: 'user:beta',
+        id: 'beta',
+        enabledAgentIds: ['codex'],
+        agents: undefined
+      })
+    ]
+
+    expect(filterManagedSkills(managed, { query: '', scope: 'all', status: 'all', agent: 'all' })).toHaveLength(2)
+    expect(filterManagedSkills(managed, { query: '', scope: 'all', status: 'all', agent: 'pi' }).map((s) => s.id)).toEqual(['alpha'])
+    expect(filterManagedSkills(managed, { query: '', scope: 'all', status: 'all', agent: 'cursor' })).toHaveLength(0)
+
+    const adoptable: AdoptableSkillViewItem[] = [
+      {
+        rowKey: 'user:claude-only',
+        id: 'claude-only',
+        name: 'Claude Only',
+        description: null,
+        scope: 'user',
+        groupKind: 'parent-dir',
+        groupKey: 'dir:/x',
+        groupLabel: '/x',
+        disposition: 'adoptable',
+        digest: 'sha256:1',
+        originPath: '/home/u/.claude/skills/claude-only',
+        mergePaths: [],
+        conflictCount: 0,
+        agentIds: ['claude']
+      }
+    ]
+    expect(filterAdoptableSkills(adoptable, { query: '', scope: 'all', agent: 'claude' })).toHaveLength(1)
+    expect(filterAdoptableSkills(adoptable, { query: '', scope: 'all', agent: 'codex' })).toHaveLength(0)
+
+    expect(hasActiveFilters({ query: '', scope: 'all', status: 'all', agent: 'claude' })).toBe(true)
+    expect(hasActiveFilters({ query: '', scope: 'all', status: 'all', agent: 'all' })).toBe(false)
   })
 })

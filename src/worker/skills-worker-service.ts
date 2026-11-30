@@ -16,9 +16,10 @@ import type {
   SkillPackScope,
   SkillPackV2
 } from '../contracts/skill-pack-contract'
-import type {
-  AdoptableSkillViewItem,
-  AgentRegistrySummaryItem,
+import {
+  encodeEnabledAgentMask,
+  type AdoptableSkillViewItem,
+  type AgentRegistrySummaryItem,
   AuditFixInput,
   AuditFixOutput,
   ManagedSkillSourceKind,
@@ -89,6 +90,63 @@ function omitAgentMatrix<T extends { agents?: unknown; agentDetails?: unknown }>
 ): Omit<T, 'agents' | 'agentDetails'> {
   const { agents: _agents, agentDetails: _details, ...rest } = item
   return rest
+}
+
+const ORDERED_AGENT_IDS: readonly AgentId[] = AGENT_SKILL_DESCRIPTORS.map((d) => d.id)
+
+function omitAgentMatrixWithMask<
+  T extends { agents?: Partial<Record<AgentId, boolean>>; agentDetails?: unknown }
+>(item: T): Omit<T, 'agents' | 'agentDetails'> & { enabledAgentMask: string } {
+  const enabledAgentMask = encodeEnabledAgentMask(item.agents, ORDERED_AGENT_IDS)
+  const { agents: _agents, agentDetails: _details, ...rest } = item
+  return {
+    ...rest,
+    enabledAgentMask
+  }
+}
+
+function inferAgentIdsFromSkillPaths(
+  paths: readonly string[],
+  scope: SkillScopeKind,
+  homeDirectory: string,
+  workspaceDirectory?: string
+): AgentId[] {
+  const baseDir = scope === 'user' ? homeDirectory : workspaceDirectory
+  if (!baseDir || paths.length === 0) {
+    return []
+  }
+  const canonicalRoot = join(baseDir, '.agents', 'skills')
+  const hasCanonical = paths.some((p) => isPathInsideRoot(p, canonicalRoot))
+  const matched = new Set<AgentId>()
+
+  for (const descriptor of AGENT_SKILL_DESCRIPTORS) {
+    if (descriptor.capability === 'unsupported') {
+      continue
+    }
+    const candidateRoots: string[] = []
+    const installSegs =
+      scope === 'user'
+        ? descriptor.installTargets.globalSegments
+        : descriptor.installTargets.workspaceSegments
+    if (installSegs) {
+      candidateRoots.push(join(baseDir, ...installSegs))
+    }
+    const discoverySegs =
+      scope === 'user'
+        ? descriptor.discoveryOnlyRoots?.globalSegments
+        : descriptor.discoveryOnlyRoots?.workspaceSegments
+    for (const segs of discoverySegs ?? []) {
+      candidateRoots.push(join(baseDir, ...segs))
+    }
+    if (
+      candidateRoots.some((root) => paths.some((p) => isPathInsideRoot(p, root))) ||
+      (hasCanonical &&
+        (scope === 'user' ? descriptor.readsCanonical.global : descriptor.readsCanonical.workspace))
+    ) {
+      matched.add(descriptor.id)
+    }
+  }
+  return [...matched]
 }
 
 function truncatePluginDescriptions(skills: readonly PluginSkillRecord[]): PluginSkillRecord[] {
@@ -1032,6 +1090,12 @@ export class SkillsWorkerService {
             readSkillMdSummary([item.originPath]),
             groupResolver.resolveForAdoptable(item.id, item.originPath)
           ])
+          const agentIds = inferAgentIdsFromSkillPaths(
+            [item.originPath, ...item.mergePaths],
+            scope,
+            home,
+            ws ?? undefined
+          )
           adoptableSkills.push({
             rowKey: `${scope}:${item.id}`,
             id: item.id,
@@ -1043,7 +1107,8 @@ export class SkillsWorkerService {
             digest: item.digest,
             originPath: item.originPath,
             mergePaths: item.mergePaths,
-            conflictCount: item.conflicts.length
+            conflictCount: item.conflicts.length,
+            agentIds
           })
         }
       }
@@ -1085,7 +1150,7 @@ export class SkillsWorkerService {
         isLocalDirectoryAvailable: activeWorkspace.isLocalDirectoryAvailable
       },
       agentRegistry: buildAgentRegistrySummary(detectedIds, enabledIds),
-      managedSkills: managedSkills.map(omitAgentMatrix),
+      managedSkills: managedSkills.map(omitAgentMatrixWithMask),
       adoptableSkills,
       pluginSkills,
       pluginScanError,
@@ -1367,7 +1432,7 @@ export class SkillsWorkerService {
     const requestedSet = new Set(input.skillIds)
     const updatedSkills = refreshed.managedSkills
       .filter((item) => requestedSet.has(item.id))
-      .map(omitAgentMatrix)
+      .map(omitAgentMatrixWithMask)
 
     const hasIssues = conflicts.length > 0 || readonlyBlocked.length > 0 || failed.length > 0
     if (failed.length > 0 && updatedSkills.length === 0) {

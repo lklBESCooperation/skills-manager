@@ -1,9 +1,11 @@
 import type { SkillAuditFinding } from '../contracts/skill-audit-contract'
 import type { AgentId } from '../contracts/skill-enablement'
-import type {
-  AgentRegistrySummaryItem,
-  ManagedSkillViewItem,
-  SkillGroupKind
+import {
+  resolveSkillEnabledAgentIds,
+  type AdoptableSkillViewItem,
+  type AgentRegistrySummaryItem,
+  type ManagedSkillViewItem,
+  type SkillGroupKind
 } from '../contracts/skill-ui-bridge-contract'
 import type { ResolvedAgentMatrix } from './agent-matrix-cache'
 
@@ -148,7 +150,10 @@ export function paginateGroupedSkills<T extends GroupableSkillItem>(
  */
 export function selectEnabledDropdownAgents(
   agentRegistry: readonly AgentRegistrySummaryItem[],
-  managedSkills: readonly Pick<ManagedSkillViewItem, 'agents'>[] = [],
+  managedSkills: readonly Pick<
+    ManagedSkillViewItem,
+    'agents' | 'enabledAgentIds' | 'enabledAgentMask'
+  >[] = [],
   resolvedMatrices: ReadonlyMap<string, ResolvedAgentMatrix> = new Map()
 ): AgentRegistrySummaryItem[] {
   const supported = agentRegistry.filter((agent) => agent.capability !== 'unsupported')
@@ -156,12 +161,11 @@ export function selectEnabledDropdownAgents(
     return []
   }
 
+  const orderedIds = agentRegistry.map((a) => a.id)
   const activeInSkills = new Set<AgentId>()
   for (const skill of managedSkills) {
-    for (const [agentId, on] of Object.entries(skill.agents ?? {})) {
-      if (on === true) {
-        activeInSkills.add(agentId as AgentId)
-      }
+    for (const agentId of resolveSkillEnabledAgentIds(skill, orderedIds)) {
+      activeInSkills.add(agentId)
     }
   }
   for (const matrix of resolvedMatrices.values()) {
@@ -209,6 +213,58 @@ export function resolveDefaultSelectedAgent(
     return currentSelection
   }
   return dropdownAgents[0]?.id ?? null
+}
+
+export type FilterableAgentOption = {
+  agent: AgentRegistrySummaryItem
+  skillCount: number
+  isActive: boolean
+}
+
+/**
+ * Build the Agent filter options for the main workbench toolbar, covering all supported agents
+ * with per-agent skill counts and sorting active/detected agents first.
+ */
+export function selectFilterableAgents(
+  agentRegistry: readonly AgentRegistrySummaryItem[],
+  managedSkills: readonly Pick<
+    ManagedSkillViewItem,
+    'agents' | 'enabledAgentIds' | 'enabledAgentMask'
+  >[] = [],
+  adoptableSkills: readonly Pick<AdoptableSkillViewItem, 'agentIds'>[] = []
+): FilterableAgentOption[] {
+  const orderedIds = agentRegistry.map((a) => a.id)
+  const counts = new Map<AgentId, number>()
+  const bump = (agentId: AgentId): void => {
+    counts.set(agentId, (counts.get(agentId) ?? 0) + 1)
+  }
+
+  for (const skill of managedSkills) {
+    for (const agentId of resolveSkillEnabledAgentIds(skill, orderedIds)) {
+      bump(agentId)
+    }
+  }
+
+  for (const item of adoptableSkills) {
+    for (const agentId of item.agentIds ?? []) {
+      bump(agentId)
+    }
+  }
+
+  return agentRegistry
+    .filter((agent) => agent.capability !== 'unsupported')
+    .map((agent) => {
+      const skillCount = counts.get(agent.id) ?? 0
+      const isActive = Boolean(agent.enabled || agent.detected || skillCount > 0)
+      return { agent, skillCount, isActive }
+    })
+    .sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1
+      if (a.agent.id === 'pi' && b.agent.id !== 'pi') return -1
+      if (b.agent.id === 'pi' && a.agent.id !== 'pi') return 1
+      if (b.skillCount !== a.skillCount) return b.skillCount - a.skillCount
+      return a.agent.displayName.localeCompare(b.agent.displayName)
+    })
 }
 
 export type AuditFindingAction =

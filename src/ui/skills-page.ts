@@ -1,10 +1,11 @@
 import type { AgentId } from '../contracts/skill-enablement'
-import type {
-  AdoptableSkillViewItem,
-  AgentRegistrySummaryItem,
-  ManagedSkillViewItem,
-  SkillMutateOutput,
-  WorkbenchSnapshotOutput
+import {
+  resolveSkillEnabledAgentIds,
+  type AdoptableSkillViewItem,
+  type AgentRegistrySummaryItem,
+  type ManagedSkillViewItem,
+  type SkillMutateOutput,
+  type WorkbenchSnapshotOutput
 } from '../contracts/skill-ui-bridge-contract'
 import { AgentMatrixCache } from './agent-matrix-cache'
 import { bridgeClient, formatBridgeError } from './bridge-client'
@@ -20,6 +21,7 @@ import {
   reconcileMutatedSkills,
   rollbackOptimisticMutation,
   summarizeMutationFeedback,
+  type AgentFilter,
   type ScopeFilter,
   type StatusFilter,
   type WorkbenchFilterCriteria
@@ -31,6 +33,7 @@ import {
   paginateGroupedSkills,
   resolveDefaultSelectedAgent,
   selectEnabledDropdownAgents,
+  selectFilterableAgents,
   type PaginatedSkillGroups,
   type VisibleSkillGroup
 } from './workbench-view-model'
@@ -363,9 +366,14 @@ export function mountSkillsWorkbench(): void {
     const matrixFilter = matrixFilterByRow.get(item.rowKey) ?? 'all'
     const resolvedMatrix = agentMatrixCache.resolve(item)
 
-    const enabledAgents = Object.entries(resolvedMatrix?.agents ?? {})
-      .filter(([, enabled]) => Boolean(enabled))
-      .map(([agentId]) => agentMap.get(agentId)?.displayName ?? agentId)
+    const enabledAgentIdsForCard = resolvedMatrix
+      ? Object.entries(resolvedMatrix.agents)
+          .filter(([, enabled]) => Boolean(enabled))
+          .map(([agentId]) => agentId)
+      : resolveSkillEnabledAgentIds(item)
+    const enabledAgents = enabledAgentIdsForCard.map(
+      (agentId) => agentMap.get(agentId)?.displayName ?? agentId
+    )
 
     const previewAgents = enabledAgents.slice(0, 4)
     const extraAgentsCount = Math.max(0, enabledAgents.length - previewAgents.length)
@@ -763,6 +771,15 @@ export function mountSkillsWorkbench(): void {
       renderInstalledTab()
     }
 
+    const filterableAgents = selectFilterableAgents(
+      snapshot.agentRegistry,
+      snapshot.managedSkills,
+      snapshot.adoptableSkills
+    )
+    const activeFilterAgents = filterableAgents.filter((entry) => entry.isActive)
+    const otherFilterAgents = filterableAgents.filter((entry) => !entry.isActive)
+    const currentAgentFilter = filters.agent ?? 'all'
+
     const toolbar = el(
       'div',
       { className: 'sm-toolbar' },
@@ -788,6 +805,54 @@ export function mountSkillsWorkbench(): void {
                 }
               },
               '×'
+            )
+          : null
+      ),
+      el(
+        'select',
+        {
+          className: 'sm-select',
+          'aria-label': 'Agent 筛选',
+          onChange: (e) => {
+            const val = (e.target as HTMLSelectElement).value as AgentFilter
+            filters.agent = val || 'all'
+            if (filters.agent !== 'all' && !agentSelectionTouched) {
+              selectedAgentId = filters.agent
+            }
+            managedPage = 1
+            adoptPage = 1
+            renderInstalledTab()
+          }
+        },
+        el(
+          'option',
+          { value: 'all', selected: currentAgentFilter === 'all' },
+          `全部 Agent (${filterableAgents.length})`
+        ),
+        activeFilterAgents.length > 0
+          ? el(
+              'optgroup',
+              { label: '已启用 / 检测到' },
+              ...activeFilterAgents.map(({ agent, skillCount }) =>
+                el(
+                  'option',
+                  { value: agent.id, selected: currentAgentFilter === agent.id },
+                  `${agent.displayName} (${skillCount})`
+                )
+              )
+            )
+          : null,
+        otherFilterAgents.length > 0
+          ? el(
+              'optgroup',
+              { label: '其他支持的 Agent' },
+              ...otherFilterAgents.map(({ agent, skillCount }) =>
+                el(
+                  'option',
+                  { value: agent.id, selected: currentAgentFilter === agent.id },
+                  `${agent.displayName} (${skillCount})`
+                )
+              )
             )
           : null
       ),

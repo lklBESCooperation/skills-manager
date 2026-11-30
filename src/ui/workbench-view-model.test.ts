@@ -9,7 +9,8 @@ import {
   groupSkillsByOrigin,
   paginateGroupedSkills,
   resolveDefaultSelectedAgent,
-  selectEnabledDropdownAgents
+  selectEnabledDropdownAgents,
+  selectFilterableAgents
 } from './workbench-view-model'
 
 function makeSkill(overrides: Partial<ManagedSkillViewItem>): ManagedSkillViewItem {
@@ -160,5 +161,28 @@ describe('workbench-view-model', () => {
     expect(
       getAuditFindingAction({ ...base, kind: 'digest-conflict', fixable: false })
     ).toEqual({ type: 'navigate-skill', label: '前往技能列表查看' })
+  })
+
+  it('builds filterable agent options across all supported agents with skill counts', () => {
+    const registry: AgentRegistrySummaryItem[] = [
+      { id: 'codex', displayName: 'Codex', capability: 'managed', readsCanonical: true, detected: false, enabled: false },
+      { id: 'claude', displayName: 'Claude Code', capability: 'managed', readsCanonical: false, detected: true, enabled: true },
+      { id: 'pi', displayName: 'Pi', capability: 'managed', readsCanonical: true, detected: false, enabled: false },
+      { id: 'cursor', displayName: 'Cursor', capability: 'managed', readsCanonical: true, detected: false, enabled: false },
+      { id: 'unsupported-agent' as AgentRegistrySummaryItem['id'], displayName: 'Unsupported', capability: 'unsupported', readsCanonical: false }
+    ]
+
+    const options = selectFilterableAgents(
+      registry,
+      [makeSkill({ enabledAgentIds: ['pi', 'claude'] }), makeSkill({ enabledAgentIds: ['pi'] })],
+      [{ agentIds: ['claude'] }]
+    )
+
+    expect(options.map((o) => [o.agent.id, o.skillCount, o.isActive])).toEqual([
+      ['pi', 2, true],
+      ['claude', 2, true],
+      ['codex', 0, false],
+      ['cursor', 0, false]
+    ])
   })
 })
