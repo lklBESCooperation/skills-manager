@@ -65,6 +65,10 @@ export type ManagedSkillViewItem = {
     origin: SkillEnablementOrigin;
     enabledAgentCount: number;
     supportedAgentCount: number;
+    /** Compact bitmask of enabled agents (indexed by `agentRegistry` order) used in snapshots. */
+    enabledAgentMask?: string;
+    /** Optional explicit list of enabled agent IDs (for tests or direct callers). */
+    enabledAgentIds?: AgentId[];
     agents?: Partial<Record<AgentId, boolean>>;
     agentDetails?: Partial<Record<AgentId, EffectiveAgentSkillState>>;
 };
@@ -82,6 +86,8 @@ export type AdoptableSkillViewItem = {
     originPath: string;
     mergePaths: string[];
     conflictCount: number;
+    /** Inferred agent IDs whose skill directory holds this un-adopted skill. */
+    agentIds?: AgentId[];
 };
 export type WorkbenchSnapshotOutput = {
     hostPlatform: HostPlatform;
@@ -94,6 +100,9 @@ export type WorkbenchSnapshotOutput = {
     generatedAt: number;
 };
 export type QuickPanelSkillItem = Omit<ManagedSkillViewItem, 'agents' | 'agentDetails'>;
+export declare function encodeEnabledAgentMask(agents: Partial<Record<AgentId, boolean>> | undefined, orderedIds: readonly AgentId[]): string;
+export declare function decodeEnabledAgentIds(mask: string | undefined, orderedIds: readonly AgentId[]): AgentId[];
+export declare function resolveSkillEnabledAgentIds(item: Pick<ManagedSkillViewItem, 'enabledAgentIds' | 'enabledAgentMask' | 'agents'>, orderedIds?: readonly AgentId[]): AgentId[];
 export type QuickPanelSnapshotOutput = {
     hostPlatform: HostPlatform;
     activeWorkspace: WorkspaceContextSummary;

@@ -19726,95 +19726,6 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// src/contracts/skill-pack-contract.ts
-var DynamicPackConditionSchema = external_exports.object({
-  field: external_exports.enum(["tag", "author", "sourceKind", "namePrefix"]),
-  op: external_exports.enum(["eq", "in", "prefix"]),
-  value: external_exports.string().min(1)
-}).strict();
-var DynamicPackRuleSchema = external_exports.object({
-  match: external_exports.array(DynamicPackConditionSchema).min(1),
-  logic: external_exports.literal("and")
-}).strict();
-var DynamicPackConditionV2Schema = external_exports.object({
-  field: external_exports.enum([
-    "tag",
-    "author",
-    "sourceKind",
-    "namePrefix",
-    "scope",
-    "agent",
-    "originRoot",
-    "enabled"
-  ]),
-  op: external_exports.enum(["eq", "neq", "in", "not_in", "prefix", "contains"]),
-  value: external_exports.string().min(1)
-}).strict();
-var DynamicPackNestedGroupSchema = external_exports.object({
-  logic: external_exports.enum(["and", "or"]),
-  conditions: external_exports.array(DynamicPackConditionV2Schema).min(1)
-}).strict();
-var DynamicPackRuleV2Schema = external_exports.object({
-  logic: external_exports.enum(["and", "or"]),
-  conditions: external_exports.array(external_exports.union([DynamicPackConditionV2Schema, DynamicPackNestedGroupSchema])).min(1)
-}).strict();
-var StaticSkillPackSchema = external_exports.object({
-  id: external_exports.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  name: external_exports.string().trim().min(1),
-  description: external_exports.string().optional(),
-  members: external_exports.array(external_exports.string().min(1)).min(1).refine((members2) => new Set(members2).size === members2.length),
-  createdAt: external_exports.iso.datetime({ offset: true }),
-  updatedAt: external_exports.iso.datetime({ offset: true })
-}).strict();
-var DynamicSkillPackSchema = StaticSkillPackSchema.omit({ members: true }).extend({
-  dynamic: DynamicPackRuleSchema
-});
-var DynamicSkillPackV2Schema = StaticSkillPackSchema.omit({ members: true }).extend({
-  dynamic: external_exports.union([DynamicPackRuleSchema, DynamicPackRuleV2Schema])
-});
-var SkillPackSchema = external_exports.union([StaticSkillPackSchema, DynamicSkillPackSchema]);
-var SkillPackV2Schema = external_exports.union([StaticSkillPackSchema, DynamicSkillPackV2Schema]);
-var isDynamicSkillPack = (pack) => "dynamic" in pack && pack.dynamic !== void 0;
-var isDynamicRuleV2 = (rule) => "conditions" in rule;
-var SkillPackOperationModeSchema = external_exports.enum(["apply", "switch"]);
-var SkillPackPreviewDiffSchema = external_exports.object({
-  enable: external_exports.array(external_exports.string()),
-  disable: external_exports.array(external_exports.string()),
-  keep: external_exports.array(external_exports.string()),
-  missing: external_exports.array(external_exports.string())
-}).strict();
-var SkillPackFileSchema = external_exports.object({
-  schemaVersion: external_exports.literal(1),
-  packs: external_exports.array(SkillPackSchema).refine((packs) => new Set(packs.map((pack) => pack.id)).size === packs.length)
-}).strict();
-var SkillPackFileV2Schema = external_exports.object({
-  schemaVersion: external_exports.literal(2),
-  packs: external_exports.array(SkillPackV2Schema).refine((packs) => new Set(packs.map((pack) => pack.id)).size === packs.length)
-}).strict();
-var SkillPackCloudRefSchema = external_exports.object({
-  packageId: external_exports.string().min(1),
-  shareLink: external_exports.string().min(1).optional()
-}).strict();
-var SkillPackExportBundleSchema = external_exports.object({
-  format: external_exports.literal("pmstudio-pack-v1"),
-  exportedAt: external_exports.iso.datetime({ offset: true }),
-  pack: SkillPackV2Schema,
-  cloudRefs: external_exports.record(external_exports.string(), SkillPackCloudRefSchema).optional()
-}).strict();
-var SkillPackUndoSnapshotSchema = external_exports.object({
-  undoId: external_exports.string().min(1),
-  packId: external_exports.string().min(1),
-  mode: SkillPackOperationModeSchema,
-  scope: external_exports.enum(["user", "project"]),
-  createdAt: external_exports.iso.datetime({ offset: true }),
-  affectedSkillIds: external_exports.array(external_exports.string()),
-  previousEnabledIds: external_exports.array(external_exports.string())
-}).strict();
-var SkillPackUndoRingSchema = external_exports.object({
-  schemaVersion: external_exports.literal(1),
-  snapshots: external_exports.array(SkillPackUndoSnapshotSchema).max(10)
-}).strict();
-
 // src/contracts/tui-agent.ts
 var TUI_AGENTS = [
   "claude",
@@ -19867,87 +19778,6 @@ var TUI_AGENT_SET = new Set(TUI_AGENTS);
 function isTuiAgent(value) {
   return TUI_AGENT_SET.has(value);
 }
-
-// src/contracts/skill-ui-bridge-contract.ts
-var SKILL_BRIDGE_METHODS = {
-  workbenchSnapshot: "skills.workbench.snapshot",
-  panelSnapshot: "skills.panel.snapshot",
-  skillAgentMatrix: "skills.skill.agentMatrix",
-  enablementMutate: "skills.enablement.mutate",
-  pluginsRescan: "skills.plugins.rescan",
-  vaultAdopt: "skills.vault.adopt",
-  packsList: "skills.packs.list",
-  packsSaveCurrent: "skills.packs.saveCurrent",
-  packsSave: "skills.packs.save",
-  packsDelete: "skills.packs.delete",
-  packsPreview: "skills.packs.preview",
-  packsApply: "skills.packs.apply",
-  packsRollback: "skills.packs.rollback",
-  packsExport: "skills.packs.export",
-  packsImport: "skills.packs.import",
-  auditRun: "skills.audit.run",
-  auditFix: "skills.audit.fix"
-};
-var SKILL_BRIDGE_EVENTS = {
-  skillsChanged: "skills.changed",
-  contextChanged: "skills.contextChanged"
-};
-var SkillAgentMatrixInputSchema = external_exports.object({
-  skillId: external_exports.string().min(1).max(128),
-  scope: external_exports.enum(["user", "workspace"])
-}).strict();
-var AgentIdSchema = external_exports.enum(TUI_AGENTS);
-var SkillMutateInputSchema = external_exports.object({
-  kind: external_exports.enum(["enable", "disable", "inherit"]),
-  skillIds: external_exports.array(external_exports.string().min(1).max(128)).min(1),
-  writeScope: external_exports.enum(["user", "project"]),
-  skillScope: external_exports.enum(["user", "workspace"]).optional(),
-  agents: external_exports.partialRecord(AgentIdSchema, external_exports.boolean()).optional()
-}).strict();
-var SkillAdoptInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "workspace"]),
-  skillIds: external_exports.array(external_exports.string().min(1).max(128)).min(1)
-}).strict();
-var PackScopeInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"])
-}).strict();
-var PackSaveCurrentInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"]),
-  id: external_exports.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  name: external_exports.string().trim().min(1).max(128),
-  description: external_exports.string().max(512).optional()
-}).strict();
-var PackSaveInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"]),
-  pack: SkillPackV2Schema
-}).strict();
-var PackIdInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"]),
-  id: external_exports.string().min(1).max(128)
-}).strict();
-var PackModeInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"]),
-  id: external_exports.string().min(1).max(128),
-  mode: SkillPackOperationModeSchema
-}).strict();
-var PackRollbackInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"]),
-  undoId: external_exports.string().min(1).optional()
-}).strict();
-var PackImportInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"]),
-  bundle: SkillPackExportBundleSchema,
-  conflictStrategy: external_exports.enum(["overwrite", "rename", "reject"]).optional()
-}).strict();
-var AuditFixInputSchema = external_exports.object({
-  scope: external_exports.enum(["user", "project"]).optional(),
-  kinds: external_exports.array(external_exports.enum(["orphan-symlink", "readonly-plugin-exposure"])).optional(),
-  paths: external_exports.array(external_exports.string().min(1)).optional()
-}).strict();
-
-// src/worker/skills-worker-service.ts
-import { lstat as lstat7, readdir as readdir4, readFile as readFile7, realpath as realpath8, stat as stat8, unlink } from "node:fs/promises";
-import { basename as basename5, dirname as dirname10, join as join18, resolve as resolve10 } from "node:path";
 
 // src/contracts/agent-skill-registry.ts
 var CANONICAL_DEFAULT = { global: true, workspace: true };
@@ -20261,6 +20091,195 @@ function getAgentBorrowedOwners(agent, scope) {
   const resolved = descriptor.capability === "delegate" && descriptor.delegatesTo ? AGENT_SKILL_REGISTRY[descriptor.delegatesTo] : descriptor;
   return (scope === "global" ? resolved.borrowedOwners?.global : resolved.borrowedOwners?.workspace) ?? [];
 }
+
+// src/contracts/skill-pack-contract.ts
+var DynamicPackConditionSchema = external_exports.object({
+  field: external_exports.enum(["tag", "author", "sourceKind", "namePrefix"]),
+  op: external_exports.enum(["eq", "in", "prefix"]),
+  value: external_exports.string().min(1)
+}).strict();
+var DynamicPackRuleSchema = external_exports.object({
+  match: external_exports.array(DynamicPackConditionSchema).min(1),
+  logic: external_exports.literal("and")
+}).strict();
+var DynamicPackConditionV2Schema = external_exports.object({
+  field: external_exports.enum([
+    "tag",
+    "author",
+    "sourceKind",
+    "namePrefix",
+    "scope",
+    "agent",
+    "originRoot",
+    "enabled"
+  ]),
+  op: external_exports.enum(["eq", "neq", "in", "not_in", "prefix", "contains"]),
+  value: external_exports.string().min(1)
+}).strict();
+var DynamicPackNestedGroupSchema = external_exports.object({
+  logic: external_exports.enum(["and", "or"]),
+  conditions: external_exports.array(DynamicPackConditionV2Schema).min(1)
+}).strict();
+var DynamicPackRuleV2Schema = external_exports.object({
+  logic: external_exports.enum(["and", "or"]),
+  conditions: external_exports.array(external_exports.union([DynamicPackConditionV2Schema, DynamicPackNestedGroupSchema])).min(1)
+}).strict();
+var StaticSkillPackSchema = external_exports.object({
+  id: external_exports.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  name: external_exports.string().trim().min(1),
+  description: external_exports.string().optional(),
+  members: external_exports.array(external_exports.string().min(1)).min(1).refine((members2) => new Set(members2).size === members2.length),
+  createdAt: external_exports.iso.datetime({ offset: true }),
+  updatedAt: external_exports.iso.datetime({ offset: true })
+}).strict();
+var DynamicSkillPackSchema = StaticSkillPackSchema.omit({ members: true }).extend({
+  dynamic: DynamicPackRuleSchema
+});
+var DynamicSkillPackV2Schema = StaticSkillPackSchema.omit({ members: true }).extend({
+  dynamic: external_exports.union([DynamicPackRuleSchema, DynamicPackRuleV2Schema])
+});
+var SkillPackSchema = external_exports.union([StaticSkillPackSchema, DynamicSkillPackSchema]);
+var SkillPackV2Schema = external_exports.union([StaticSkillPackSchema, DynamicSkillPackV2Schema]);
+var isDynamicSkillPack = (pack) => "dynamic" in pack && pack.dynamic !== void 0;
+var isDynamicRuleV2 = (rule) => "conditions" in rule;
+var SkillPackOperationModeSchema = external_exports.enum(["apply", "switch"]);
+var SkillPackPreviewDiffSchema = external_exports.object({
+  enable: external_exports.array(external_exports.string()),
+  disable: external_exports.array(external_exports.string()),
+  keep: external_exports.array(external_exports.string()),
+  missing: external_exports.array(external_exports.string())
+}).strict();
+var SkillPackFileSchema = external_exports.object({
+  schemaVersion: external_exports.literal(1),
+  packs: external_exports.array(SkillPackSchema).refine((packs) => new Set(packs.map((pack) => pack.id)).size === packs.length)
+}).strict();
+var SkillPackFileV2Schema = external_exports.object({
+  schemaVersion: external_exports.literal(2),
+  packs: external_exports.array(SkillPackV2Schema).refine((packs) => new Set(packs.map((pack) => pack.id)).size === packs.length)
+}).strict();
+var SkillPackCloudRefSchema = external_exports.object({
+  packageId: external_exports.string().min(1),
+  shareLink: external_exports.string().min(1).optional()
+}).strict();
+var SkillPackExportBundleSchema = external_exports.object({
+  format: external_exports.literal("pmstudio-pack-v1"),
+  exportedAt: external_exports.iso.datetime({ offset: true }),
+  pack: SkillPackV2Schema,
+  cloudRefs: external_exports.record(external_exports.string(), SkillPackCloudRefSchema).optional()
+}).strict();
+var SkillPackUndoSnapshotSchema = external_exports.object({
+  undoId: external_exports.string().min(1),
+  packId: external_exports.string().min(1),
+  mode: SkillPackOperationModeSchema,
+  scope: external_exports.enum(["user", "project"]),
+  createdAt: external_exports.iso.datetime({ offset: true }),
+  affectedSkillIds: external_exports.array(external_exports.string()),
+  previousEnabledIds: external_exports.array(external_exports.string())
+}).strict();
+var SkillPackUndoRingSchema = external_exports.object({
+  schemaVersion: external_exports.literal(1),
+  snapshots: external_exports.array(SkillPackUndoSnapshotSchema).max(10)
+}).strict();
+
+// src/contracts/skill-ui-bridge-contract.ts
+var SKILL_BRIDGE_METHODS = {
+  workbenchSnapshot: "skills.workbench.snapshot",
+  panelSnapshot: "skills.panel.snapshot",
+  skillAgentMatrix: "skills.skill.agentMatrix",
+  enablementMutate: "skills.enablement.mutate",
+  pluginsRescan: "skills.plugins.rescan",
+  vaultAdopt: "skills.vault.adopt",
+  packsList: "skills.packs.list",
+  packsSaveCurrent: "skills.packs.saveCurrent",
+  packsSave: "skills.packs.save",
+  packsDelete: "skills.packs.delete",
+  packsPreview: "skills.packs.preview",
+  packsApply: "skills.packs.apply",
+  packsRollback: "skills.packs.rollback",
+  packsExport: "skills.packs.export",
+  packsImport: "skills.packs.import",
+  auditRun: "skills.audit.run",
+  auditFix: "skills.audit.fix"
+};
+var SKILL_BRIDGE_EVENTS = {
+  skillsChanged: "skills.changed",
+  contextChanged: "skills.contextChanged"
+};
+var MASK_CHUNK_BITS = 30;
+function encodeEnabledAgentMask(agents, orderedIds) {
+  if (!agents || orderedIds.length === 0) {
+    return "";
+  }
+  const chunks = [];
+  for (let offset = 0; offset < orderedIds.length; offset += MASK_CHUNK_BITS) {
+    let chunk = 0;
+    const end = Math.min(offset + MASK_CHUNK_BITS, orderedIds.length);
+    for (let i = offset; i < end; i += 1) {
+      if (agents[orderedIds[i]] === true) {
+        chunk |= 1 << i - offset;
+      }
+    }
+    chunks.push(chunk.toString(36));
+  }
+  return chunks.join(".");
+}
+var DEFAULT_ORDERED_AGENT_IDS = AGENT_SKILL_DESCRIPTORS.map((d) => d.id);
+var SkillAgentMatrixInputSchema = external_exports.object({
+  skillId: external_exports.string().min(1).max(128),
+  scope: external_exports.enum(["user", "workspace"])
+}).strict();
+var AgentIdSchema = external_exports.enum(TUI_AGENTS);
+var SkillMutateInputSchema = external_exports.object({
+  kind: external_exports.enum(["enable", "disable", "inherit"]),
+  skillIds: external_exports.array(external_exports.string().min(1).max(128)).min(1),
+  writeScope: external_exports.enum(["user", "project"]),
+  skillScope: external_exports.enum(["user", "workspace"]).optional(),
+  agents: external_exports.partialRecord(AgentIdSchema, external_exports.boolean()).optional()
+}).strict();
+var SkillAdoptInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "workspace"]),
+  skillIds: external_exports.array(external_exports.string().min(1).max(128)).min(1)
+}).strict();
+var PackScopeInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"])
+}).strict();
+var PackSaveCurrentInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"]),
+  id: external_exports.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  name: external_exports.string().trim().min(1).max(128),
+  description: external_exports.string().max(512).optional()
+}).strict();
+var PackSaveInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"]),
+  pack: SkillPackV2Schema
+}).strict();
+var PackIdInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"]),
+  id: external_exports.string().min(1).max(128)
+}).strict();
+var PackModeInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"]),
+  id: external_exports.string().min(1).max(128),
+  mode: SkillPackOperationModeSchema
+}).strict();
+var PackRollbackInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"]),
+  undoId: external_exports.string().min(1).optional()
+}).strict();
+var PackImportInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"]),
+  bundle: SkillPackExportBundleSchema,
+  conflictStrategy: external_exports.enum(["overwrite", "rename", "reject"]).optional()
+}).strict();
+var AuditFixInputSchema = external_exports.object({
+  scope: external_exports.enum(["user", "project"]).optional(),
+  kinds: external_exports.array(external_exports.enum(["orphan-symlink", "readonly-plugin-exposure"])).optional(),
+  paths: external_exports.array(external_exports.string().min(1)).optional()
+}).strict();
+
+// src/worker/skills-worker-service.ts
+import { lstat as lstat7, readdir as readdir4, readFile as readFile7, realpath as realpath8, stat as stat8, unlink } from "node:fs/promises";
+import { basename as basename5, dirname as dirname10, join as join18, resolve as resolve10 } from "node:path";
 
 // src/contracts/skill-enablement.ts
 var SKILL_ENABLEMENT_SCHEMA_VERSION = 1;
@@ -24033,6 +24052,42 @@ function omitAgentMatrix(item) {
   const { agents: _agents, agentDetails: _details, ...rest } = item;
   return rest;
 }
+var ORDERED_AGENT_IDS = AGENT_SKILL_DESCRIPTORS.map((d) => d.id);
+function omitAgentMatrixWithMask(item) {
+  const enabledAgentMask = encodeEnabledAgentMask(item.agents, ORDERED_AGENT_IDS);
+  const { agents: _agents, agentDetails: _details, ...rest } = item;
+  return {
+    ...rest,
+    enabledAgentMask
+  };
+}
+function inferAgentIdsFromSkillPaths(paths, scope, homeDirectory, workspaceDirectory) {
+  const baseDir = scope === "user" ? homeDirectory : workspaceDirectory;
+  if (!baseDir || paths.length === 0) {
+    return [];
+  }
+  const canonicalRoot = join18(baseDir, ".agents", "skills");
+  const hasCanonical = paths.some((p) => isPathInsideRoot(p, canonicalRoot));
+  const matched = /* @__PURE__ */ new Set();
+  for (const descriptor of AGENT_SKILL_DESCRIPTORS) {
+    if (descriptor.capability === "unsupported") {
+      continue;
+    }
+    const candidateRoots = [];
+    const installSegs = scope === "user" ? descriptor.installTargets.globalSegments : descriptor.installTargets.workspaceSegments;
+    if (installSegs) {
+      candidateRoots.push(join18(baseDir, ...installSegs));
+    }
+    const discoverySegs = scope === "user" ? descriptor.discoveryOnlyRoots?.globalSegments : descriptor.discoveryOnlyRoots?.workspaceSegments;
+    for (const segs of discoverySegs ?? []) {
+      candidateRoots.push(join18(baseDir, ...segs));
+    }
+    if (candidateRoots.some((root) => paths.some((p) => isPathInsideRoot(p, root))) || hasCanonical && (scope === "user" ? descriptor.readsCanonical.global : descriptor.readsCanonical.workspace)) {
+      matched.add(descriptor.id);
+    }
+  }
+  return [...matched];
+}
 function truncatePluginDescriptions(skills) {
   return skills.map((skill) => ({
     ...skill,
@@ -24770,6 +24825,12 @@ var SkillsWorkerService = class {
             readSkillMdSummary([item.originPath]),
             groupResolver.resolveForAdoptable(item.id, item.originPath)
           ]);
+          const agentIds = inferAgentIdsFromSkillPaths(
+            [item.originPath, ...item.mergePaths],
+            scope,
+            home,
+            ws ?? void 0
+          );
           adoptableSkills.push({
             rowKey: `${scope}:${item.id}`,
             id: item.id,
@@ -24781,7 +24842,8 @@ var SkillsWorkerService = class {
             digest: item.digest,
             originPath: item.originPath,
             mergePaths: item.mergePaths,
-            conflictCount: item.conflicts.length
+            conflictCount: item.conflicts.length,
+            agentIds
           });
         }
       };
@@ -24818,7 +24880,7 @@ var SkillsWorkerService = class {
         isLocalDirectoryAvailable: activeWorkspace.isLocalDirectoryAvailable
       },
       agentRegistry: buildAgentRegistrySummary(detectedIds, enabledIds),
-      managedSkills: managedSkills.map(omitAgentMatrix),
+      managedSkills: managedSkills.map(omitAgentMatrixWithMask),
       adoptableSkills,
       pluginSkills,
       pluginScanError,
@@ -25059,7 +25121,7 @@ var SkillsWorkerService = class {
       includeAdoptable: false
     });
     const requestedSet = new Set(input2.skillIds);
-    const updatedSkills = refreshed.managedSkills.filter((item) => requestedSet.has(item.id)).map(omitAgentMatrix);
+    const updatedSkills = refreshed.managedSkills.filter((item) => requestedSet.has(item.id)).map(omitAgentMatrixWithMask);
     const hasIssues = conflicts.length > 0 || readonlyBlocked.length > 0 || failed.length > 0;
     if (failed.length > 0 && updatedSkills.length === 0) {
       throw new Error(failed.map((f) => `${f.skillId}: ${f.error}`).join("; "));

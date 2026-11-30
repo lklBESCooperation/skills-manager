@@ -1,42 +1,60 @@
 import type { PluginSkillRecord } from '../contracts/plugin-skill-contract'
-import type {
-  AdoptableSkillViewItem,
-  ManagedSkillViewItem,
-  QuickPanelSkillItem,
-  SkillMutateOutput
+import type { AgentId } from '../contracts/skill-enablement'
+import {
+  resolveSkillEnabledAgentIds,
+  type AdoptableSkillViewItem,
+  type ManagedSkillViewItem,
+  type QuickPanelSkillItem,
+  type SkillMutateOutput
 } from '../contracts/skill-ui-bridge-contract'
 
 export type ScopeFilter = 'all' | 'user' | 'workspace'
 export type StatusFilter = 'all' | 'enabled' | 'disabled'
+export type AgentFilter = 'all' | AgentId
 
 export type WorkbenchFilterCriteria = {
   query: string
   scope: ScopeFilter
   status: StatusFilter
+  agent?: AgentFilter
 }
 
 export const DEFAULT_WORKBENCH_FILTERS: WorkbenchFilterCriteria = {
   query: '',
   scope: 'all',
-  status: 'all'
+  status: 'all',
+  agent: 'all'
 }
 
 export function hasActiveFilters(filters: WorkbenchFilterCriteria): boolean {
   return (
-    filters.query.trim().length > 0 || filters.scope !== 'all' || filters.status !== 'all'
+    filters.query.trim().length > 0 ||
+    filters.scope !== 'all' ||
+    filters.status !== 'all' ||
+    (filters.agent ?? 'all') !== 'all'
   )
 }
 
-export function filterManagedSkills<T extends QuickPanelSkillItem>(
-  skills: readonly T[],
-  filters: WorkbenchFilterCriteria
-): T[] {
+function isSkillEnabledForAgent(
+  item: Pick<ManagedSkillViewItem, 'enabledAgentIds' | 'enabledAgentMask' | 'agents'>,
+  agentId: AgentId
+): boolean {
+  return resolveSkillEnabledAgentIds(item).includes(agentId)
+}
+
+export function filterManagedSkills<
+  T extends QuickPanelSkillItem & Partial<Pick<ManagedSkillViewItem, 'agents'>>
+>(skills: readonly T[], filters: WorkbenchFilterCriteria): T[] {
   const needle = filters.query.trim().toLowerCase()
+  const agentFilter = filters.agent ?? 'all'
   return skills.filter((item) => {
     if (filters.scope !== 'all' && item.scope !== filters.scope) {
       return false
     }
     if (filters.status !== 'all' && item.effective !== filters.status) {
+      return false
+    }
+    if (agentFilter !== 'all' && !isSkillEnabledForAgent(item, agentFilter)) {
       return false
     }
     if (!needle) {
@@ -56,11 +74,15 @@ export function filterManagedSkills<T extends QuickPanelSkillItem>(
 
 export function filterAdoptableSkills(
   skills: readonly AdoptableSkillViewItem[],
-  filters: Pick<WorkbenchFilterCriteria, 'query' | 'scope'>
+  filters: Pick<WorkbenchFilterCriteria, 'query' | 'scope' | 'agent'>
 ): AdoptableSkillViewItem[] {
   const needle = filters.query.trim().toLowerCase()
+  const agentFilter = filters.agent ?? 'all'
   return skills.filter((item) => {
     if (filters.scope !== 'all' && item.scope !== filters.scope) {
+      return false
+    }
+    if (agentFilter !== 'all' && !(item.agentIds ?? []).includes(agentFilter)) {
       return false
     }
     if (!needle) {
